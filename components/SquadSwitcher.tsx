@@ -44,8 +44,9 @@ export function SquadPicker() {
   const myId = auth?.user.id;
   const pending = squadMembers.filter((m) => m.user_id === myId && m.status === "pending");
   const suggested = squadsForSkill(me?.skill_level, squads).map((s) => s.id);
-  const [picked, setPicked] = useState<string[]>([]);
-  const chosen = picked.length ? picked : suggested;
+  // Starts on the suggested squads until the person taps a chip.
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const chosen = picked ?? suggested;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

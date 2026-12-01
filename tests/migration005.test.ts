@@ -8,6 +8,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 const root = path.resolve(__dirname, "..");
 const SCHEMA = readFileSync(path.join(root, "supabase/schema.sql"), "utf8");
 const M005 = readFileSync(path.join(root, "supabase/migrations/005_groups_ryvl.sql"), "utf8");
+// The live database has the base schema plus migrations 002 to 004.
+const EARLIER = ["002_daily_opt_in.sql", "003_notifications.sql", "004_chat_extras.sql"].map((f) =>
+  readFileSync(path.join(root, "supabase/migrations", f), "utf8"),
+);
 
 const SUPABASE_STUBS = `
   create role authenticated;
@@ -100,6 +104,7 @@ beforeAll(async () => {
   db = new PGlite();
   await db.exec(SUPABASE_STUBS);
   await db.exec(SCHEMA);
+  for (const m of EARLIER) await db.exec(m);
   // People already using the app before the change.
   const people: [string, string, string | null][] = [
     [U.colten, "Colten May", "3.5"],
@@ -399,6 +404,7 @@ describe("migration 005 after a partial failure", () => {
     const fresh = new PGlite();
     await fresh.exec(SUPABASE_STUBS);
     await fresh.exec(SCHEMA);
+    for (const m of EARLIER) await fresh.exec(m);
     await fresh.query(`insert into auth.users (id, email) values ($1, 'x@example.com')`, [U.a30]);
     await fresh.query(`update public.profiles set skill_level = '3.0' where id = $1`, [U.a30]);
     // Stop just before the sign-up section, as if the SQL Editor hit an error there.

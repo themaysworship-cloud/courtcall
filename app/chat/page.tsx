@@ -62,7 +62,8 @@ function Chat() {
     let alive = true;
     setMessagesState(cached<Message[]>(ck) ?? []);
     const q = supabase.from("messages").select("*").eq("group_id", gid).eq("room", room);
-    (squadId ? q.eq("squad_id", squadId) : q.is("squad_id", null))
+    // Club rooms have no squad. Before migration 005 there is no squad column, so skip the filter.
+    (squadId ? q.eq("squad_id", squadId) : squads.length ? q.is("squad_id", null) : q)
       .order("created_at", { ascending: false })
       .limit(200)
       .then(async ({ data }) => {
@@ -141,7 +142,7 @@ function Chat() {
       supabase.removeChannel(ch);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, squadId, myId, gid]);
+  }, [room, squadId, myId, gid, squads.length]);
 
   useLayoutEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
