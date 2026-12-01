@@ -1,25 +1,30 @@
 import { NextResponse } from "next/server";
-import { adminClient, requestUser, sendPush } from "@/lib/server";
-import { onFullCourt } from "@/lib/lineup";
-import { COURT_SIZE, COURT_TIME_LABEL, RYVL_PLACE } from "@/lib/config";
+import { adminClient, requestUser, sendPush, type PushMessage } from "@/lib/server";
+import { planCourtAlerts } from "@/lib/alerts";
+import { COURT_SIZE, COURT_TIME_LABEL } from "@/lib/config";
+import type { DayRsvp } from "@/lib/types";
 
 export const runtime = "nodejs";
 
 /**
- * Called by the app after someone taps In or Out for a day.
- * Compares who is on a full court now with who has already been told, and sends phone notifications:
+ * Called by the app after someone taps In or Out, or an admin combines or splits a day.
+ * Works out each squad's courts (or the one shared list on a combined day), compares them with who
+ * has already been told, and sends phone notifications:
  *  - "You're on a full court" to anyone who just made it onto one.
- *  - "Your court needs a player" to anyone who was on a full court that no longer is.
+ *  - "A squad member took your spot" to a guest pushed back to waiting.
+ *  - "Your court needs a player" to anyone whose court broke up.
+ *  - "X dropped out" to everyone else still in on that list.
+ *  - "Both squads are playing together" to everyone in either squad when a day is combined (or split).
  */
 export async function POST(req: Request) {
   const admin = adminClient();
   if (!admin) return NextResponse.json({ skipped: "notifications not configured" });
 
-  const { date, dropped, groupId, ryvl } = (await req.json().catch(() => ({}))) as {
+  const { date, dropped, groupId, event } = (await req.json().catch(() => ({}))) as {
     date?: string;
     dropped?: boolean;
     groupId?: string;
-    ryvl?: boolean;
+    event?: "combined" | "split";
   };
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return NextResponse.json({ error: "bad date" }, { status: 400 });
@@ -29,7 +34,7 @@ export async function POST(req: Request) {
   const actor = await requestUser(admin, req);
   if (!actor) return NextResponse.json({ error: "not signed in" }, { status: 401 });
 
-  // Older copies of the app don't send a group: they are The Ballers.
+  // Older copies of the app don't send a group: they are the club.
   let gid = groupId;
   if (!gid) {
     const { data: g } = await admin.from("groups").select("id").eq("slug", "ballers").single();
@@ -38,113 +43,150 @@ export async function POST(req: Request) {
   if (!gid) return NextResponse.json({ error: "no group" }, { status: 400 });
   const { data: membership } = await admin
     .from("group_members")
-    .select("user_id")
+    .select("user_id, role")
     .eq("group_id", gid)
     .eq("user_id", actor)
     .maybeSingle();
   if (!membership) return NextResponse.json({ error: "not in this group" }, { status: 403 });
 
-  if (ryvl) return ryvlUpdate(admin, gid, date, actor);
-
-  const { data: rsvps } = await admin
-    .from("day_rsvps")
-    .select("user_id")
-    .eq("group_id", gid)
-    .eq("play_date", date)
-    .eq("status", "in")
-    .order("updated_at");
-  const ins = (rsvps ?? []).map((r) => r.user_id as string);
-  const full = new Set(onFullCourt(ins));
-
-  const { data: notices } = await admin
-    .from("court_notices")
-    .select("user_id")
-    .eq("group_id", gid)
-    .eq("play_date", date);
-  const told = new Set((notices ?? []).map((n) => n.user_id as string));
-
-  const promoted = [...full].filter((id) => !told.has(id));
-  const bumped = [...told].filter((id) => !full.has(id));
+  const [{ data: rsvps }, { data: squadRows }, { data: combinedRow }, { data: notices }] = await Promise.all([
+    admin.from("day_rsvps").select("*").eq("group_id", gid).eq("play_date", date).order("updated_at"),
+    admin.from("squads").select("id, name").eq("group_id", gid).order("sort"),
+    admin.from("combined_days").select("created_at").eq("group_id", gid).eq("play_date", date).maybeSingle(),
+    admin.from("court_notices").select("user_id").eq("group_id", gid).eq("play_date", date),
+  ]);
+  const rows = (rsvps ?? []) as DayRsvp[];
+  const squads = (squadRows ?? []) as { id: string; name: string }[];
+  const combined = Boolean(combinedRow);
+  const plan = planCourtAlerts({
+    rows,
+    squadIds: squads.map((s) => s.id),
+    combined,
+    told: new Set((notices ?? []).map((n) => n.user_id as string)),
+    actor,
+  });
 
   // Claim the change first so two requests at once don't double-send.
-  let newlyFull: string[] = [];
-  if (promoted.length) {
+  let claimed = new Set<string>();
+  if (plan.claim.length) {
     const { data } = await admin
       .from("court_notices")
       .upsert(
-        promoted.map((user_id) => ({ group_id: gid, play_date: date, user_id })),
+        plan.claim.map((user_id) => ({ group_id: gid, play_date: date, user_id })),
         { onConflict: "group_id,play_date,user_id", ignoreDuplicates: true },
       )
       .select("user_id");
-    newlyFull = (data ?? []).map((r) => r.user_id as string);
+    claimed = new Set((data ?? []).map((r) => r.user_id as string));
   }
-  let newlyBumped: string[] = [];
-  if (bumped.length) {
+  let released = new Set<string>();
+  if (plan.release.length) {
     const { data } = await admin
       .from("court_notices")
       .delete()
       .eq("group_id", gid)
       .eq("play_date", date)
-      .in("user_id", bumped)
+      .in("user_id", plan.release)
       .select("user_id");
-    newlyBumped = (data ?? []).map((r) => r.user_id as string);
+    released = new Set((data ?? []).map((r) => r.user_id as string));
   }
+  const toFull = plan.madeCourt.filter((id) => claimed.has(id));
+  const toGuest = plan.guestBumped.filter((id) => released.has(id));
+  const toBroke = plan.courtBroke.filter((id) => released.has(id));
 
-  // Don't notify the person who just tapped; they can see it on screen.
-  const toFull = newlyFull.filter((id) => id !== actor);
-  const toBumped = newlyBumped.filter((id) => id !== actor && ins.includes(id));
+  const day = dayName(date);
+  const listOf = (id: string) =>
+    combined || !squads.length ? "all" : (rows.find((r) => r.user_id === id)?.squad_id ?? "");
+  const lineLine = (id: string) => {
+    const l = plan.lists.get(listOf(id));
+    if (!l) return "";
+    const ins = l.courts.flat().length + l.waiting.length;
+    return l.waiting.length === 0
+      ? `${ins} in, every court is full.`
+      : `${ins} in, need ${COURT_SIZE - l.waiting.length} more to fill court ${l.courts.length + 1}.`;
+  };
 
-  // Someone who was in just dropped out: tell everyone still in (unless they already got a more specific alert).
+  // Someone who was in just dropped out: tell everyone still in on the same list.
   let toDropNotice: string[] = [];
   let dropperName = "Someone";
-  if (dropped) {
-    const { data: mine } = await admin
-      .from("day_rsvps")
-      .select("status, updated_at")
-      .eq("group_id", gid)
-      .eq("play_date", date)
-      .eq("user_id", actor)
-      .single();
-    const recent = mine && Date.now() - new Date(mine.updated_at as string).getTime() < 2 * 60 * 1000;
+  if (dropped && !event) {
+    const mine = rows.find((r) => r.user_id === actor);
+    const recent = mine && Date.now() - new Date(mine.updated_at).getTime() < 2 * 60 * 1000;
     if (mine?.status === "out" && recent) {
-      const skip = new Set([...toFull, ...toBumped, actor]);
-      toDropNotice = ins.filter((id) => !skip.has(id));
+      const myList = listOf(actor);
+      const skip = new Set([...toFull, ...toGuest, ...toBroke, actor]);
+      toDropNotice = rows
+        .filter((r) => r.status === "in" && !skip.has(r.user_id) && listOf(r.user_id) === myList)
+        .map((r) => r.user_id);
       const { data: p } = await admin.from("profiles").select("full_name").eq("id", actor).single();
       dropperName = (p?.full_name as string | undefined)?.split(" ")[0] || "Someone";
     }
   }
 
-  if (!toFull.length && !toBumped.length && !toDropNotice.length) return NextResponse.json({ sent: 0 });
-
-  const day = dayName(date);
-  const waitingCount = ins.length - full.size;
-  const courtLine =
-    waitingCount === 0
-      ? `${ins.length} in, every court is full.`
-      : `${ins.length} in, need ${COURT_SIZE - waitingCount} more to fill court ${full.size / COURT_SIZE + 1}.`;
-  const messages = [
+  const messages: PushMessage[] = [
     ...toFull.map((user_id) => ({
       user_id,
       title: "You're on a full court!",
       body: `${day}, ${COURT_TIME_LABEL}. See you there!`,
     })),
-    ...toBumped.map((user_id) => ({
+    ...toGuest.map((user_id) => ({
+      user_id,
+      title: "A squad member took your spot",
+      body: `${day}: you're back on the waitlist as a guest. You'll move up if another court fills.`,
+    })),
+    ...toBroke.map((user_id) => ({
       user_id,
       title: "Your court needs a player",
-      body: `${dropperName} dropped out for ${day}. ${COURT_SIZE - waitingCount} more needed to fill it again.`,
+      body: `Someone dropped out for ${day}. ${lineLine(user_id)}`,
     })),
     ...toDropNotice.map((user_id) => ({
       user_id,
       title: `${dropperName} dropped out`,
-      body: `${day}, ${COURT_TIME_LABEL}. ${courtLine}`,
+      body: `${day}, ${COURT_TIME_LABEL}. ${lineLine(user_id)}`,
     })),
   ];
 
+  // Combine or split: one alert to everyone in either squad (only from an admin, only right after the change).
+  if (event && squads.length) {
+    const isAdmin =
+      membership.role === "admin" ||
+      Boolean((await admin.from("app_owners").select("user_id").eq("user_id", actor).maybeSingle()).data);
+    const fresh = event === "split" ? !combined : combined && Date.now() - Date.parse(combinedRow!.created_at) < 2 * 60 * 1000;
+    if (isAdmin && fresh) {
+      const { data: sm } = await admin
+        .from("squad_members")
+        .select("user_id")
+        .eq("status", "approved")
+        .in(
+          "squad_id",
+          squads.map((s) => s.id),
+        );
+      const already = new Set(messages.map((m) => m.user_id));
+      const everyone = [...new Set((sm ?? []).map((r) => r.user_id as string))].filter(
+        (id) => id !== actor && !already.has(id),
+      );
+      for (const user_id of everyone) {
+        messages.push(
+          event === "combined"
+            ? {
+                user_id,
+                title: "Both squads are playing together",
+                body: `${day}, ${COURT_TIME_LABEL}: ${squads.map((s) => s.name).join(" and ")} share one sign-up list.`,
+              }
+            : {
+                user_id,
+                title: "Squads are split again",
+                body: `${day}: each squad has its own list again. Everyone signed up kept their spot.`,
+              },
+        );
+      }
+    }
+  }
+
+  if (!messages.length) return NextResponse.json({ sent: 0 });
   const sent = await sendPush(
     admin,
     messages.map((m) => ({ ...m, tag: `court-${gid}-${date}`, url: `/week?g=${gid}` })),
   );
-
   return NextResponse.json({ sent });
 }
 
@@ -155,77 +197,4 @@ function dayName(date: string) {
     day: "numeric",
     timeZone: "UTC",
   });
-}
-
-/** RYVL: tell people when they make a court at their level, or when their court loses a player. */
-async function ryvlUpdate(admin: NonNullable<ReturnType<typeof adminClient>>, gid: string, date: string, actor: string) {
-  const { data: rows } = await admin
-    .from("ryvl_signups")
-    .select("user_id, level")
-    .eq("group_id", gid)
-    .eq("play_date", date)
-    .order("updated_at");
-  const levels = new Map<string, string>();
-  const full = new Set<string>();
-  for (const level of ["3.0-3.5", "3.5-4.0"]) {
-    const ids = (rows ?? []).filter((r) => r.level === level).map((r) => r.user_id as string);
-    onFullCourt(ids).forEach((id) => {
-      full.add(id);
-      levels.set(id, level);
-    });
-  }
-  const { data: notices } = await admin
-    .from("ryvl_notices")
-    .select("user_id")
-    .eq("group_id", gid)
-    .eq("play_date", date);
-  const told = new Set((notices ?? []).map((n) => n.user_id as string));
-  const promoted = [...full].filter((id) => !told.has(id));
-  const bumped = [...told].filter((id) => !full.has(id));
-
-  let newlyFull: string[] = [];
-  if (promoted.length) {
-    const { data } = await admin
-      .from("ryvl_notices")
-      .upsert(
-        promoted.map((user_id) => ({ group_id: gid, play_date: date, user_id })),
-        { onConflict: "group_id,play_date,user_id", ignoreDuplicates: true },
-      )
-      .select("user_id");
-    newlyFull = (data ?? []).map((r) => r.user_id as string);
-  }
-  let newlyBumped: string[] = [];
-  if (bumped.length) {
-    const { data } = await admin
-      .from("ryvl_notices")
-      .delete()
-      .eq("group_id", gid)
-      .eq("play_date", date)
-      .in("user_id", bumped)
-      .select("user_id");
-    newlyBumped = (data ?? []).map((r) => r.user_id as string);
-  }
-  const stillSigned = new Set((rows ?? []).map((r) => r.user_id as string));
-  const day = dayName(date);
-  const messages = [
-    ...newlyFull
-      .filter((id) => id !== actor)
-      .map((user_id) => ({
-        user_id,
-        title: "You're on a RYVL court!",
-        body: `RYVL ${levels.get(user_id)}, ${day}, ${COURT_TIME_LABEL} at ${RYVL_PLACE}.`,
-      })),
-    ...newlyBumped
-      .filter((id) => id !== actor && stillSigned.has(id))
-      .map((user_id) => ({
-        user_id,
-        title: "Your RYVL court needs a player",
-        body: `Someone dropped out for ${day}. You're back on the waitlist until it fills again.`,
-      })),
-  ];
-  const sent = await sendPush(
-    admin,
-    messages.map((m) => ({ ...m, tag: `ryvl-${gid}-${date}`, url: `/ryvl?g=${gid}` })),
-  );
-  return NextResponse.json({ sent });
 }

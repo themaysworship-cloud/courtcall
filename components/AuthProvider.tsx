@@ -1,9 +1,10 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { Session as AuthSession } from "@supabase/supabase-js";
 import { supabase, isConfigured } from "@/lib/supabase";
-import type { Group, Profile } from "@/lib/types";
+import type { Group, Profile, Role, Squad, SquadMember } from "@/lib/types";
+import { pickSquad, viewableSquads, type SquadView } from "@/lib/squads";
 import { cached, clearCache, remember } from "@/lib/cache";
 import { takePendingInvite, savePendingInvite, inviteFromPath } from "@/lib/invite";
 
@@ -21,6 +22,21 @@ type Ctx = {
   switchGroup: (id: string) => void;
   refreshGroups: () => Promise<Group[]>;
   joinGroup: (code: string) => Promise<string | null>;
+  /** The club's squads, and everyone's squad memberships (approved and pending). */
+  squads: Squad[];
+  squadMembers: SquadMember[];
+  /** Squads I'm approved in. */
+  mySquadIds: string[];
+  /** Squads I can look at on the week screen (my own, plus 3.0 – 3.5 as a guest for 3.5 – 4.0 members). */
+  squadViews: SquadView[];
+  /** The squad the week screen shows. */
+  squad: Squad | null;
+  switchSquad: (id: string) => void;
+  role: Role;
+  isAdmin: boolean;
+  /** Everyone's role in the club. */
+  roles: Record<string, Role>;
+  refreshSquads: () => Promise<void>;
 };
 
 const AuthContext = createContext<Ctx>({
@@ -36,6 +52,16 @@ const AuthContext = createContext<Ctx>({
   switchGroup: () => {},
   refreshGroups: async () => [],
   joinGroup: async () => null,
+  squads: [],
+  squadMembers: [],
+  mySquadIds: [],
+  squadViews: [],
+  squad: null,
+  switchSquad: () => {},
+  role: "member",
+  isAdmin: false,
+  roles: {},
+  refreshSquads: async () => {},
 });
 
 export function useAuth() {
@@ -43,6 +69,7 @@ export function useAuth() {
 }
 
 const GROUP_KEY = "cc-group";
+const SQUAD_KEY = "cc-squad";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -55,6 +82,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     typeof window === "undefined" ? null : localStorage.getItem(GROUP_KEY),
   );
   const [isOwner, setIsOwner] = useState(false);
+  const [squads, setSquads] = useState<Squad[]>([]);
+  const [squadMembers, setSquadMembers] = useState<SquadMember[]>([]);
+  const [roles, setRoles] = useState<Record<string, Role>>({});
+  const [squadId, setSquadId] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : localStorage.getItem(SQUAD_KEY),
+  );
   const userId = auth?.user.id;
 
   const group = groups.find((g) => g.id === groupId) ?? groups[0] ?? null;
@@ -86,7 +119,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { data: mine } = await supabase.from("profiles").select("*").eq("id", userId).single();
     if (mine) setMe(remember("me", mine as Profile));
     if (!gid) return;
-    const { data: rows } = await supabase.from("group_members").select("user_id").eq("group_id", gid);
+    const { data: rows } = await supabase.from("group_members").select("user_id, role").eq("group_id", gid);
+    const roleMap: Record<string, Role> = {};
+    (rows ?? []).forEach((r) => (roleMap[r.user_id as string] = (r.role as Role) ?? "member"));
+    if (rows) setRoles(remember(`roles:${gid}`, roleMap));
     const ids = (rows ?? []).map((r) => r.user_id as string);
     if (!ids.length) return;
     const { data } = await supabase.from("profiles").select("*").in("id", ids).order("full_name");
@@ -94,6 +130,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const map: Record<string, Profile> = {};
     data.forEach((p) => (map[p.id] = p as Profile));
     setMembers(remember(`members:${gid}`, map));
+  }, [userId, gid]);
+
+  const refreshSquads = useCallback(async () => {
+    if (!userId || !gid) return;
+    const { data: sq, error } = await supabase.from("squads").select("*").eq("group_id", gid).order("sort");
+    // Before migration 005 runs there is no squads table: the app keeps working without squads.
+    if (error || !sq) return;
+    const list = sq as Squad[];
+    setSquads(remember(`squads:${gid}`, list));
+    if (!list.length) return setSquadMembers([]);
+    const { data: sm } = await supabase
+      .from("squad_members")
+      .select("squad_id, user_id, status")
+      .in(
+        "squad_id",
+        list.map((x) => x.id),
+      );
+    if (sm) setSquadMembers(remember(`squadMembers:${gid}`, sm as SquadMember[]));
   }, [userId, gid]);
 
   const joinGroup = useCallback(
@@ -134,6 +188,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (event === "SIGNED_OUT") {
         clearCache();
         localStorage.removeItem(GROUP_KEY);
+        localStorage.removeItem(SQUAD_KEY);
+        setSquads([]);
+        setSquadMembers([]);
+        setRoles({});
         setGroups([]);
         setGroupsLoaded(false);
         setMe(null);
@@ -166,12 +224,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [userId, refreshGroups]);
 
-  // Members of the group I'm looking at.
+  // Members and squads of the club I'm looking at.
   useEffect(() => {
     if (!userId || !gid) return;
     setMembers(cached<Record<string, Profile>>(`members:${gid}`) ?? {});
+    setRoles(cached<Record<string, Role>>(`roles:${gid}`) ?? {});
+    setSquads(cached<Squad[]>(`squads:${gid}`) ?? []);
+    setSquadMembers(cached<SquadMember[]>(`squadMembers:${gid}`) ?? []);
     refreshMembers();
-  }, [userId, gid, refreshMembers]);
+    refreshSquads();
+    // Squad approvals show up without reopening the app.
+    const ch = supabase
+      .channel(`squads-${gid}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "squad_members" }, () => refreshSquads())
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [userId, gid, refreshMembers, refreshSquads]);
+
+  const mySquadIds = useMemo(
+    () => squadMembers.filter((m) => m.user_id === userId && m.status === "approved").map((m) => m.squad_id),
+    [squadMembers, userId],
+  );
+  const squadViews = useMemo(() => viewableSquads(squads, mySquadIds), [squads, mySquadIds]);
+  const squad = pickSquad(squadViews, squadId);
+  const switchSquad = useCallback((id: string) => {
+    localStorage.setItem(SQUAD_KEY, id);
+    setSquadId(id);
+  }, []);
+  const role: Role = (userId && roles[userId]) || "member";
+  const isAdmin = isOwner || role === "admin";
 
   return (
     <AuthContext.Provider
@@ -188,6 +271,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         switchGroup,
         refreshGroups,
         joinGroup,
+        squads,
+        squadMembers,
+        mySquadIds,
+        squadViews,
+        squad,
+        switchSquad,
+        role,
+        isAdmin,
+        roles,
+        refreshSquads,
       }}
     >
       {children}

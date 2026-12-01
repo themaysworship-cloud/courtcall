@@ -93,7 +93,7 @@ export default function ProfilePage() {
         <label>
           Cell phone
           <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(555) 123-4567" />
-          <small className="muted">Visible to everyone in the group.</small>
+          <small className="muted">Visible to everyone in the club.</small>
         </label>
         <label>
           Skill level

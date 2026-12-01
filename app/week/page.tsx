@@ -5,10 +5,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
 import { Avatar } from "@/components/Avatar";
-import { GroupSwitcher } from "@/components/Groups";
+import { ClubName, SquadPicker, SquadSwitcher } from "@/components/SquadSwitcher";
 import type { DayRsvp } from "@/lib/types";
 import { COURT_SIZE, COURT_TIME_LABEL } from "@/lib/config";
-import { onFullCourt } from "@/lib/lineup";
+import { buildLineup, canUndoCombine, dayLineup, type Lineup } from "@/lib/lineup";
+import { canSignUp } from "@/lib/squads";
+import { chatHref, dayRoom } from "@/lib/rooms";
 import { cached, remember } from "@/lib/cache";
 import { getPushState, knownPushState, reportCourtChange, type PushState } from "@/lib/push";
 import { addDays, dayLabel, rangeLabel, startOfWeek, toISODate, weekDays } from "@/lib/dates";
@@ -16,15 +18,19 @@ import { addDays, dayLabel, rangeLabel, startOfWeek, toISODate, weekDays } from 
 let savedScroll: number | null = null;
 
 export default function WeekPage() {
-  const { auth, members, group } = useAuth();
+  const { auth, members, group, squads, squadMembers, mySquadIds, squadViews, squad, isAdmin } = useAuth();
   const myId = auth!.user.id;
   const gid = group?.id ?? "";
   const [sunday, setSunday] = useState(() => startOfWeek(new Date()));
   const [rsvps, setRsvps] = useState<DayRsvp[]>(
     () => cached<DayRsvp[]>(`week:${gid}:${toISODate(startOfWeek(new Date()))}`) ?? [],
   );
+  const [combinedDays, setCombinedDays] = useState<string[]>(
+    () => cached<string[]>(`combined:${gid}:${toISODate(startOfWeek(new Date()))}`) ?? [],
+  );
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(() => cached(`week:${gid}:${toISODate(startOfWeek(new Date()))}`) !== undefined);
+  const [busyDay, setBusyDay] = useState<string | null>(null);
   const scrolled = useRef(false);
   const todayRef = useRef<HTMLElement>(null);
   const [push, setPush] = useState<PushState | null>(() => knownPushState());
@@ -37,25 +43,33 @@ export default function WeekPage() {
   const from = toISODate(days[0]);
   const to = toISODate(days[days.length - 1]);
   const today = toISODate(new Date());
+  // Before migration 005 runs there are no squads: everyone shares one list, like before.
+  const hasSquads = squads.length > 0;
 
   const key = `week:${gid}:${from}`;
+  const combinedKey = `combined:${gid}:${from}`;
   const load = useCallback(async () => {
     if (!gid) return;
-    const { data, error } = await supabase
-      .from("day_rsvps")
-      .select("*")
-      .eq("group_id", gid)
-      .gte("play_date", from)
-      .lte("play_date", to)
-      .order("updated_at");
+    const [{ data, error }, combined] = await Promise.all([
+      supabase
+        .from("day_rsvps")
+        .select("*")
+        .eq("group_id", gid)
+        .gte("play_date", from)
+        .lte("play_date", to)
+        .order("updated_at"),
+      supabase.from("combined_days").select("play_date").eq("group_id", gid).gte("play_date", from).lte("play_date", to),
+    ]);
     if (error) setError(error.message);
     if (!error) setRsvps(remember(key, (data ?? []) as DayRsvp[]));
+    if (!combined.error) setCombinedDays(remember(combinedKey, (combined.data ?? []).map((r) => r.play_date as string)));
     setLoaded(true);
-  }, [gid, key, from, to]);
+  }, [gid, key, combinedKey, from, to]);
 
   useEffect(() => {
     if (!gid) return;
     setRsvps(cached<DayRsvp[]>(key) ?? []);
+    setCombinedDays(cached<string[]>(combinedKey) ?? []);
     load();
     // Apply other people's taps as they happen, without reloading the whole week.
     const ch = supabase
@@ -71,6 +85,7 @@ export default function WeekPage() {
           return remember(key, next);
         });
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "combined_days" }, () => load())
       .subscribe((status) => {
         // After a dropped connection (phone asleep, signal lost), catch up once.
         if (status === "SUBSCRIBED") load();
@@ -82,7 +97,7 @@ export default function WeekPage() {
       document.removeEventListener("visibilitychange", onShow);
       supabase.removeChannel(ch);
     };
-  }, [gid, key, from, to, load]);
+  }, [gid, key, combinedKey, from, to, load]);
 
   // First visit: open on today. Coming back from another tab: return to where you were.
   useLayoutEffect(() => {
@@ -101,31 +116,61 @@ export default function WeekPage() {
     return () => window.removeEventListener("scroll", save);
   }, []);
 
-  async function setStatus(date: string, status: "in" | "out") {
-    const current = rsvps.find((r) => r.play_date === date && r.user_id === myId)?.status;
+  async function setStatus(date: string, status: "in" | "out", guest: boolean) {
+    const mineRow = rsvps.find((r) => r.play_date === date && r.user_id === myId);
     // Tapping the same answer again must not move you to the back of the line.
-    if (current === status) return;
+    if (mineRow?.status === status) return;
     navigator.vibrate?.(10);
     setError(null);
-    // Show the change right away, then save it.
-    const now = new Date().toISOString();
+    // Saying Out keeps you on the list you were on; saying In puts you on the list you're looking at.
+    const squadId = status === "out" && mineRow?.squad_id ? mineRow.squad_id : (squad?.id ?? null);
+    const row = { group_id: gid, play_date: date, user_id: myId, status, ...(hasSquads ? { squad_id: squadId } : {}) };
+    // Show the change right away (the server sets the real time and guest flag), then save it.
     setRsvps((prev) =>
       remember(key, [
         ...prev.filter((r) => !(r.play_date === date && r.user_id === myId)),
-        { group_id: gid, play_date: date, user_id: myId, status, updated_at: now },
+        { ...row, guest: status === "in" && guest, updated_at: new Date().toISOString() },
       ]),
     );
-    const { error } = await supabase
-      .from("day_rsvps")
-      .upsert({ group_id: gid, play_date: date, user_id: myId, status, updated_at: now }, { onConflict: "group_id,play_date,user_id" });
+    const { error } = await supabase.from("day_rsvps").upsert(row, { onConflict: "group_id,play_date,user_id" });
     if (error) {
       setError(error.message);
       load(); // put the screen back the way the server has it
-    } else reportCourtChange(gid, date, current === "in" && status === "out");
+    } else {
+      load(); // pick up the server's time and guest flag
+      reportCourtChange(gid, date, mineRow?.status === "in" && status === "out");
+    }
   }
 
-  const everyone = Object.values(members);
+  async function setCombined(date: string, on: boolean) {
+    const verb = on ? "Combine both squads" : "Split the squads again";
+    if (!confirm(`${verb} on ${dayLabel(new Date(`${date}T12:00:00`))}? Everyone signed up keeps their spot.`)) return;
+    setBusyDay(date);
+    setError(null);
+    const { error } = await supabase.rpc(on ? "combine_day" : "uncombine_day", { g: gid, d: date });
+    if (error) setError(error.message);
+    await load();
+    if (!error) reportCourtChange(gid, date, false, on ? "combined" : "split");
+    setBusyDay(null);
+  }
+
   const firstName = (id: string) => members[id]?.full_name.split(" ")[0] || "Member";
+  const squadName = (id: string | null | undefined) => squads.find((s) => s.id === id)?.name ?? "";
+  const otherSquads = squads.filter((s) => s.id !== squad?.id);
+
+  if (hasSquads && squadViews.length === 0) {
+    return (
+      <main className="page">
+        <header className="topbar">
+          <div className="topbar-title">
+            <h1>Courts</h1>
+            <ClubName />
+          </div>
+        </header>
+        <SquadPicker />
+      </main>
+    );
+  }
 
   return (
     <main className="page">
@@ -135,7 +180,7 @@ export default function WeekPage() {
         </button>
         <div className="topbar-title">
           <h1>Courts</h1>
-          <GroupSwitcher />
+          <ClubName />
           <span className="muted block">
             {rangeLabel(days[0], days[days.length - 1])} · {COURT_TIME_LABEL}
           </span>
@@ -144,6 +189,7 @@ export default function WeekPage() {
           ›
         </button>
       </header>
+      <SquadSwitcher />
       {toISODate(sunday) !== toISODate(startOfWeek(new Date())) && (
         <button className="link-btn" onClick={() => setSunday(startOfWeek(new Date()))}>
           Jump to this week
@@ -159,12 +205,33 @@ export default function WeekPage() {
       {days.map((d) => {
         const iso = toISODate(d);
         const past = iso < today;
-        const dayRsvps = rsvps.filter((r) => r.play_date === iso);
-        const ins = dayRsvps.filter((r) => r.status === "in");
-        const outs = dayRsvps.filter((r) => r.status === "out");
-        const answered = new Set(dayRsvps.map((r) => r.user_id));
-        const noAnswer = everyone.filter((p) => !answered.has(p.id));
-        const mine = dayRsvps.find((r) => r.user_id === myId)?.status;
+        const combined = combinedDays.includes(iso);
+        const dayRows = rsvps.filter((r) => r.play_date === iso);
+        const lineup: Lineup =
+          hasSquads && squad ? dayLineup(dayRows, squad.id, combined) : buildLineup(dayRows, {});
+        const listRows = hasSquads && squad && !combined ? dayRows.filter((r) => r.squad_id === squad.id) : dayRows;
+        const ins = lineup.courts.flat().length + lineup.waiting.length;
+        const outs = listRows.filter((r) => r.status === "out");
+        const guests = new Set(combined ? [] : listRows.filter((r) => r.guest).map((r) => r.user_id));
+        const mineRow = dayRows.find((r) => r.user_id === myId);
+        const mine = mineRow?.status;
+        // On another squad's list that day (not combined): you can only say Out here.
+        const elsewhere =
+          hasSquads && !combined && mine === "in" && mineRow?.squad_id && mineRow.squad_id !== squad?.id
+            ? squadName(mineRow.squad_id)
+            : null;
+        const check =
+          hasSquads && squad ? canSignUp({ squad, mySquadIds, squads, combined }) : ({ ok: true, guest: false } as const);
+        const listMembers = new Set(
+          squadMembers
+            .filter((m) => m.status === "approved" && (combined || !hasSquads || m.squad_id === squad?.id))
+            .map((m) => m.user_id),
+        );
+        const answered = new Set(dayRows.map((r) => r.user_id));
+        const noAnswer = Object.values(members).filter(
+          (p) => !answered.has(p.id) && (!hasSquads || listMembers.has(p.id)),
+        );
+        const canChange = isAdmin && hasSquads && squads.length > 1 && canUndoCombine(iso, new Date());
 
         return (
           <section
@@ -172,7 +239,12 @@ export default function WeekPage() {
             ref={iso === today ? todayRef : undefined}
             className={`day ${iso === today ? "today" : ""} ${past ? "past" : ""}`}
           >
-            <article className="card optin">
+            <article className={`card optin ${combined ? "combined" : ""}`}>
+              {combined && hasSquads && (
+                <div className="combined-banner">
+                  Combined with {otherSquads.map((s) => s.name).join(", ")}: one list for both squads
+                </div>
+              )}
               <div className="optin-top">
                 <div>
                   <h2>
@@ -181,17 +253,17 @@ export default function WeekPage() {
                   </h2>
                   <div className="muted small">{COURT_TIME_LABEL}</div>
                 </div>
-                <div className={`optin-count ${ins.length === 0 ? "zero" : ""}`}>
-                  <strong>{Math.floor(ins.length / COURT_SIZE)}</strong>
-                  <small>{Math.floor(ins.length / COURT_SIZE) === 1 ? "court" : "courts"} full</small>
+                <div className={`optin-count ${ins === 0 ? "zero" : ""}`}>
+                  <strong>{lineup.courts.length}</strong>
+                  <small>{lineup.courts.length === 1 ? "court" : "courts"} full</small>
                 </div>
               </div>
 
-              <CourtStatus count={ins.length} past={past} />
+              <CourtStatus count={ins} past={past} />
 
-              {(!past || ins.length > 0) && (
+              {(!past || ins > 0) && (
                 <div className="courts">
-                  {courtsFor(ins.length).map((filled, i) => (
+                  {courtsFor(ins).map((filled, i) => (
                     <div key={i} className={`court ${filled === COURT_SIZE ? "full" : ""}`}>
                       <div className="court-pips">
                         {Array.from({ length: COURT_SIZE }, (_, k) => (
@@ -206,9 +278,9 @@ export default function WeekPage() {
                 </div>
               )}
 
-              {ins.length > 0 && (
+              {ins > 0 && (
                 <PlayerList
-                  ins={ins.map((r) => r.user_id)}
+                  lineup={lineup}
                   past={past}
                   render={(id, n) => (
                     <Link key={id} href={`/members?u=${id}`} className="roster-item">
@@ -217,17 +289,32 @@ export default function WeekPage() {
                         <span className="order">{n}</span>
                       </span>
                       <span>{firstName(id)}</span>
+                      {guests.has(id) && <span className="tag guest">Guest</span>}
                     </Link>
                   )}
                 />
               )}
 
+              {!past && elsewhere && (
+                <p className="muted small">You&apos;re in on the {elsewhere} list this day. Tap Out there to switch.</p>
+              )}
+              {!past && !elsewhere && check.ok && check.guest && mine !== "in" && (
+                <p className="muted small">You&apos;d join as a guest. Squad members who sign up later go ahead of guests.</p>
+              )}
+              {!past && !check.ok && !elsewhere && <p className="muted small">{check.reason}</p>}
               {!past && (
                 <div className="inout">
-                  <button className={`in ${mine === "in" ? "on" : ""}`} onClick={() => setStatus(iso, "in")}>
-                    {mine === "in" ? "✓ I'm in" : "In"}
+                  <button
+                    className={`in ${mine === "in" && !elsewhere ? "on" : ""}`}
+                    disabled={!check.ok || Boolean(elsewhere)}
+                    onClick={() => check.ok && setStatus(iso, "in", check.guest)}
+                  >
+                    {mine === "in" && !elsewhere ? "✓ I'm in" : check.ok && check.guest ? "In as guest" : "In"}
                   </button>
-                  <button className={`out ${mine === "out" ? "on" : ""}`} onClick={() => setStatus(iso, "out")}>
+                  <button
+                    className={`out ${mine === "out" ? "on" : ""}`}
+                    onClick={() => setStatus(iso, "out", false)}
+                  >
                     {mine === "out" ? "✕ I'm out" : "Out"}
                   </button>
                 </div>
@@ -245,9 +332,18 @@ export default function WeekPage() {
               )}
 
               <div className="day-foot">
-                <Link className="link-btn" href={`/chat?room=day-${iso}`}>
+                <Link className="link-btn" href={chatHref(dayRoom(iso, squad?.id ?? null, combined || !hasSquads))}>
                   💬 Chat about this day
                 </Link>
+                {canChange && (
+                  <button
+                    className="link-btn admin-btn"
+                    disabled={busyDay === iso}
+                    onClick={() => setCombined(iso, !combined)}
+                  >
+                    {combined ? "Undo combine" : "Combine squads"}
+                  </button>
+                )}
               </div>
             </article>
           </section>
@@ -292,17 +388,17 @@ function CourtStatus({ count, past }: { count: number; past: boolean }) {
 
 /** First come, first served: the earliest players fill full courts; the rest wait for the next court to fill. */
 function PlayerList({
-  ins,
+  lineup,
   past,
   render,
 }: {
-  ins: string[];
+  lineup: Lineup;
   past: boolean;
   render: (id: string, n: number) => React.ReactNode;
 }) {
-  const playing = onFullCourt(ins);
+  const playing = lineup.courts.flat();
   const onCourt = playing.length;
-  const waiting = ins.slice(onCourt);
+  const waiting = lineup.waiting;
   const need = COURT_SIZE - waiting.length;
   return (
     <div className="players">
@@ -319,7 +415,7 @@ function PlayerList({
           <div className="group-label wait">
             {past
               ? "Signed up, court didn't fill"
-              : `Waiting · ${need} more to fill court ${onCourt / COURT_SIZE + 1}`}
+              : `Waiting · ${need} more to fill court ${lineup.courts.length + 1}`}
           </div>
           <div className="roster">{waiting.map((id, i) => render(id, onCourt + i + 1))}</div>
         </div>

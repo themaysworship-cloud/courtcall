@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { adminClient, requestUser, sendPush } from "@/lib/server";
+import { canSeeRoom, chatHref } from "@/lib/rooms";
+import type { Squad } from "@/lib/types";
 
 export const runtime = "nodejs";
 
 /**
  * Called by the app right after someone sends a chat message.
- * Group chat: notifies everyone with chat alerts on.
- * A day's chat: notifies people who are In that day or have posted in that chat.
+ * Only people who can see the room are alerted (club chat: everyone; squad chat: that squad).
+ * Club and squad chat: everyone who can see it with chat alerts on.
+ * A day's chat: people who can see it and are In on that list that day, or have posted in that chat.
  */
 export async function POST(req: Request) {
   const admin = adminClient();
@@ -25,22 +28,43 @@ export async function POST(req: Request) {
 
   const room = msg.room as string;
   const gid = msg.group_id as string;
-  const [{ data: inGroup }, { data: groupRow }] = await Promise.all([
+  const squadId = (msg.squad_id as string | null) ?? null;
+  const [{ data: inGroup }, { data: groupRow }, { data: squadRows }] = await Promise.all([
     admin.from("group_members").select("user_id").eq("group_id", gid),
     admin.from("groups").select("name").eq("id", gid).single(),
+    admin.from("squads").select("*").eq("group_id", gid),
   ]);
-  const memberIds = (inGroup ?? []).map((r) => r.user_id as string);
+  const squads = (squadRows ?? []) as Squad[];
+  const { data: sm } = squads.length
+    ? await admin
+        .from("squad_members")
+        .select("squad_id, user_id")
+        .eq("status", "approved")
+        .in(
+          "squad_id",
+          squads.map((s) => s.id),
+        )
+    : { data: [] };
+  const squadsOf = (id: string) => (sm ?? []).filter((r) => r.user_id === id).map((r) => r.squad_id as string);
+  const ref = { room, squadId };
+  const memberIds = (inGroup ?? [])
+    .map((r) => r.user_id as string)
+    .filter((id) => canSeeRoom(squads, squadsOf(id), ref));
   const { data: people } = await admin.from("profiles").select("id, full_name, chat_alerts").in("id", memberIds);
   const groupName = (groupRow?.name as string | undefined) ?? "Group chat";
   const author = (people ?? []).find((p) => p.id === actor);
   let recipients = (people ?? []).filter((p) => p.id !== actor && p.chat_alerts !== false).map((p) => p.id as string);
 
-  let where = groupName;
+  const squadName = squads.find((s) => s.id === squadId)?.name;
+  let where = room === "squad" && squadName ? `${squadName} chat` : groupName;
   if (room.startsWith("day-")) {
     const date = room.slice(4);
+    const insQ = admin.from("day_rsvps").select("user_id").eq("group_id", gid).eq("play_date", date).eq("status", "in");
+    const postersQ = admin.from("messages").select("user_id").eq("group_id", gid).eq("room", room);
     const [{ data: ins }, { data: posters }] = await Promise.all([
-      admin.from("day_rsvps").select("user_id").eq("group_id", gid).eq("play_date", date).eq("status", "in"),
-      admin.from("messages").select("user_id").eq("group_id", gid).eq("room", room),
+      // A squad's day chat is about that squad's list; a shared (combined) day chat is about everyone.
+      squadId ? insQ.eq("squad_id", squadId) : insQ,
+      squadId ? postersQ.eq("squad_id", squadId) : postersQ.is("squad_id", null),
     ]);
     const involved = new Set([...(ins ?? []), ...(posters ?? [])].map((r) => r.user_id as string));
     recipients = recipients.filter((r) => involved.has(r));
@@ -62,7 +86,7 @@ export async function POST(req: Request) {
       title: `${name} · ${where}`,
       body: body.length > 140 ? body.slice(0, 137) + "…" : body,
       tag: `chat-${gid}-${room}`,
-      url: `/chat?room=${encodeURIComponent(room)}&g=${gid}`,
+      url: `${chatHref(ref)}&g=${gid}`,
     })),
   );
   return NextResponse.json({ sent });

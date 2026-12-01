@@ -24,6 +24,8 @@ export type Signup = { session_id: string; user_id: string; created_at: string }
 export type Message = {
   id: number;
   group_id?: string;
+  /** Empty means club-wide (club chat, or a combined day's shared chat). */
+  squad_id?: string | null;
   room: string;
   user_id: string;
   body: string;
@@ -35,11 +37,22 @@ export type Reaction = { message_id: number; user_id: string; emoji: string };
 
 export type DayRsvp = {
   group_id?: string;
+  squad_id?: string | null;
   play_date: string; // YYYY-MM-DD
   user_id: string;
   status: "in" | "out";
-  updated_at: string;
+  /** A 3.5 – 4.0 member playing on a 3.0 – 3.5 day. Set by the database. */
+  guest?: boolean;
+  updated_at: string; // set by the database clock
 };
+
+export type Role = "admin" | "member";
+
+export type SquadSlug = "30-35" | "35-40";
+
+export type Squad = { id: string; group_id: string; slug: SquadSlug; name: string; fits: string[]; sort: number };
+
+export type SquadMember = { squad_id: string; user_id: string; status: "approved" | "pending" };
 
 export type Group = {
   id: string;
@@ -48,14 +61,4 @@ export type Group = {
   invite_code: string;
   has_ryvl: boolean;
   created_by: string | null;
-};
-
-export type RyvlLevel = "3.0-3.5" | "3.5-4.0";
-
-export type RyvlSignup = {
-  group_id: string;
-  play_date: string;
-  user_id: string;
-  level: RyvlLevel;
-  updated_at: string;
 };

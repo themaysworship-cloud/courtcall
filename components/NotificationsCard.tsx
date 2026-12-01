@@ -60,7 +60,7 @@ export function NotificationsCard({ userId }: { userId: string }) {
       )}
       {state === "needs-install" && (
         <p className="small">
-          On iPhone, first add Court Call to your home screen: tap the Share button, then <b>Add to Home Screen</b>. Open it
+          On iPhone, first add RYVL RIVALS to your home screen: tap the Share button, then <b>Add to Home Screen</b>. Open it
           from there and turn alerts on here.
         </p>
       )}

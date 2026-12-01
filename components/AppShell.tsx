@@ -5,19 +5,18 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAuth } from "./AuthProvider";
 import { isConfigured } from "@/lib/supabase";
-import { ChatIcon, CourtIcon, MeIcon, PeopleIcon, TrophyIcon } from "./Icons";
+import { ChatIcon, CourtIcon, MeIcon, PeopleIcon } from "./Icons";
 import { JoinScreen } from "./Groups";
 
 const TABS = [
   { href: "/week", label: "Courts", Icon: CourtIcon },
-  { href: "/ryvl", label: "RYVL", Icon: TrophyIcon, ryvl: true },
   { href: "/chat", label: "Chat", Icon: ChatIcon },
   { href: "/members", label: "Members", Icon: PeopleIcon },
   { href: "/profile", label: "Me", Icon: MeIcon },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { ready, auth, group, groups, groupsLoaded } = useAuth();
+  const { ready, auth, groups, groupsLoaded } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const isLogin = pathname === "/login";
@@ -26,7 +25,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!ready || !isConfigured) return;
     if (!auth && !isLogin) router.replace("/login");
     if (auth && (isLogin || pathname === "/" || pathname.startsWith("/join"))) router.replace("/week");
-    if (auth && pathname.startsWith("/ryvl") && group && !group.has_ryvl) router.replace("/week");
+    // The old RYVL tab is now part of Courts.
+    if (auth && pathname.startsWith("/ryvl")) router.replace("/week");
   }, [ready, auth, isLogin, pathname, router]);
 
   if (!isConfigured) {
@@ -57,7 +57,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="shell">
       <div className="content">{children}</div>
       <nav className="tabbar">
-        {TABS.filter((t) => !t.ryvl || group?.has_ryvl).map((t) => {
+        {TABS.map((t) => {
           const active = pathname.startsWith(t.href.split("/").slice(0, 2).join("/"));
           return (
             <Link key={t.href} href={t.href} className={active ? "tab active" : "tab"}>

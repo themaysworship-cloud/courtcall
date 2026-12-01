@@ -5,10 +5,10 @@ import { AppShell } from "@/components/AppShell";
 import { InstallGate } from "@/components/InstallGate";
 
 export const metadata: Metadata = {
-  title: "Court Call",
-  description: "Court signups and chat for your pickleball group",
+  title: "RYVL RIVALS",
+  description: "Courts, squads and chat for RYVL RIVALS pickleball",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, title: "Court Call", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "RYVL RIVALS", statusBarStyle: "default" },
   icons: { icon: "/icon.svg", apple: "/apple-touch-icon.png" },
 };
 

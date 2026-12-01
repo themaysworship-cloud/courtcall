@@ -27,12 +27,15 @@ Optional: in **Authentication → Providers → Email**, turn off "Confirm email
 
 Import this repo at [vercel.com](https://vercel.com) (Add New → Project), open the Environment Variables section on the Configure Project screen, add the same two variables, and click Deploy. Every push to `main` redeploys automatically; if you change a variable later, redeploy from the Deployments tab. Then add the Vercel URL under Supabase **Authentication → URL Configuration → Site URL**.
 
-## Groups and RYVL (migration 005)
+## RYVL RIVALS: club, squads and admins (migration 005)
 
 Run `supabase/migrations/005_groups_ryvl.sql` in the Supabase SQL Editor. It's safe to run more than once.
-Everyone already in the app is put into the first group, **The Ballers**, and all existing courts and chat move into it.
 
-Only app owners can create groups. To make yourself an owner, run this once (use the email you sign in to Court Call with):
+- Everyone already in the app joins the club, **RYVL RIVALS**, and all existing courts and chat move into it.
+- Two squads: **3.0 – 3.5** and **3.5 – 4.0**. Existing members are placed by their skill level (a 3.5 goes in both). Anyone with no skill level has no squad until an admin sets one in Members.
+- Upcoming days that already had sign-ups start out combined, so nobody's spot moves. An admin can undo that from the Courts tab.
+
+Then make yourself the owner (and admin) by running this once, with the email you sign in with:
 
 ```sql
 insert into public.app_owners (user_id)
@@ -40,7 +43,15 @@ select id from auth.users where email = 'you@example.com'
 on conflict do nothing;
 ```
 
-- Each group has its own courts (Mon to Sat, 5–7am), chat and member list. People only see groups they've joined.
-- Invite links look like `/join/ABC123`. The 6-letter code is also shown on the install screen, because an app added to the home screen on iPhone doesn't share the browser's data, so it may ask for the code once.
-- Someone signed in but in no group sees a "Join a group" screen that asks for the code.
-- RYVL games (5–7am, Springs East Pickleball) show as a RYVL tab in groups with RYVL turned on. Players pick 3.0–3.5 or 3.5–4.0, and only if their profile skill level fits (3.0/3.5 for the first, 3.5/4.0 for the second). Courts hold 4. When 4 are on the waitlist, another court opens.
+How it works:
+
+- Sign-ups are first come, first served by the server's clock. A court opens only when 4 people are on it, with no cap on courts.
+- Each squad has its own list, waitlist and day chat. One sign-up per person per date across the club.
+- 3.5 – 4.0 members can join 3.0 – 3.5 days as guests. Squad members always go ahead of guests, and a guest who gets pushed back to waiting gets an alert.
+- Admins tap **Combine squads** on a day so both squads share one list and one day chat, or **Undo combine**, until 5:00am Denver time that morning. Everyone keeps their spot.
+- New members join with the invite link (`/join/ABC123`), pick a squad, and an admin approves it in Members. Admins can also change anyone's squads and tap **Make admin**.
+- Chat has a club-wide room for everyone, plus a chat for each squad.
+
+## Tests
+
+`npm test` runs the unit tests (courts, squads, lineup, alerts, chat rooms) and runs migration 005 twice in PGlite (Postgres inside Node) to prove a rerun is safe.

@@ -149,7 +149,7 @@ function stepsFor(p: Platform): { title: string; steps: Step[]; note?: React.Rea
             Leave <b>Open as Web App</b> switched on if you see it, then tap <b>Add</b> in the top right corner.
           </>,
           <>
-            Close Safari and open <b>Court Call</b> from your home screen.
+            Close Safari and open <b>RYVL RIVALS</b> from your home screen.
           </>,
         ],
       };
@@ -170,7 +170,7 @@ function stepsFor(p: Platform): { title: string; steps: Step[]; note?: React.Rea
             Tap <b>Add</b>.
           </>,
           <>
-            Open <b>Court Call</b> from your home screen.
+            Open <b>RYVL RIVALS</b> from your home screen.
           </>,
         ],
         note: <>Easiest option: open this page in <b>Safari</b> instead, using the same steps.</>,
@@ -187,7 +187,7 @@ function stepsFor(p: Platform): { title: string; steps: Step[]; note?: React.Rea
             Tap <b>Add to Home Screen</b> <PlusSquare />, then <b>Add</b>.
           </>,
           <>
-            Open <b>Court Call</b> from your home screen.
+            Open <b>RYVL RIVALS</b> from your home screen.
           </>,
         ],
         note: <>If you can&apos;t find it, copy the link below and open it in <b>Safari</b>. That always works.</>,
@@ -238,7 +238,7 @@ function stepsFor(p: Platform): { title: string; steps: Step[]; note?: React.Rea
             Tap <b>Install</b> (or <b>Add</b>), and confirm if asked.
           </>,
           <>
-            Open <b>Court Call</b> from your home screen or app drawer.
+            Open <b>RYVL RIVALS</b> from your home screen or app drawer.
           </>,
         ],
       };
@@ -254,7 +254,7 @@ function stepsFor(p: Platform): { title: string; steps: Step[]; note?: React.Rea
             <PlusSquare /> icon in the address bar, which you can tap directly.
           </>,
           <>
-            Tap <b>Add</b>, then open <b>Court Call</b> from your home screen.
+            Tap <b>Add</b>, then open <b>RYVL RIVALS</b> from your home screen.
           </>,
         ],
       };
@@ -269,7 +269,7 @@ function stepsFor(p: Platform): { title: string; steps: Step[]; note?: React.Rea
             Tap <b>Add to Home screen</b> or <b>Install</b>. On some versions it&apos;s under <b>Add app to Home screen</b>.
           </>,
           <>
-            Tap <b>Add</b>, then open <b>Court Call</b> from your home screen.
+            Tap <b>Add</b>, then open <b>RYVL RIVALS</b> from your home screen.
           </>,
         ],
       };
@@ -285,7 +285,7 @@ function stepsFor(p: Platform): { title: string; steps: Step[]; note?: React.Rea
             Tap <b>Add to Home screen</b> or <b>Install app</b>, then <b>Add</b>.
           </>,
           <>
-            Open <b>Court Call</b> from your home screen.
+            Open <b>RYVL RIVALS</b> from your home screen.
           </>,
         ],
         note: <>Can&apos;t find it? Copy the link below and open it in <b>Chrome</b>.</>,
@@ -324,10 +324,10 @@ function InstallScreen({
       <div className="install-head">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/icon-192.png" alt="" width={76} height={76} />
-        <h1>Add Court Call to your home screen</h1>
+        <h1>Add RYVL RIVALS to your home screen</h1>
         <InviteCodeNote />
         <p className="muted">
-          It takes about 20 seconds. Court Call then opens like a regular app, stays signed in, and can send you court
+          It takes about 20 seconds. RYVL RIVALS then opens like a regular app, stays signed in, and can send you court
           alerts.
         </p>
       </div>
@@ -340,7 +340,7 @@ function InstallScreen({
             await installEvent.userChoice.catch(() => null);
           }}
         >
-          Install Court Call
+          Install RYVL RIVALS
         </button>
       )}
 
@@ -383,7 +383,7 @@ function InstallScreen({
   );
 }
 
-/** Opened from a group invite link: show the code, since the home screen app may not see this browser's data. */
+/** Opened from the club invite link: show the code, since the home screen app may not see this browser's data. */
 function InviteCodeNote() {
   const [code, setCode] = useState<string | null>(null);
   useEffect(() => {
@@ -396,7 +396,7 @@ function InviteCodeNote() {
   if (!code) return null;
   return (
     <p className="install-code">
-      Your group invite code is <b>{code}</b>. Write it down. After you add the app and sign in, it may ask for it once.
+      Your club invite code is <b>{code}</b>. Write it down. After you add the app and sign in, it may ask for it once.
     </p>
   );
 }

@@ -7,9 +7,9 @@ import { cached, remember } from "@/lib/cache";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
 import { Avatar } from "@/components/Avatar";
-import { GroupSwitcher } from "@/components/Groups";
 import type { Message, Reaction } from "@/lib/types";
 import { reportChatMessage } from "@/lib/push";
+import { canSeeRoom, chatHref, dayRoom, roomTitle, type RoomRef } from "@/lib/rooms";
 import { shrinkImage } from "@/lib/image";
 import { COURT_TIME_LABEL } from "@/lib/config";
 import { dayLabel, fromISODate, messageTime, toISODate } from "@/lib/dates";
@@ -27,11 +27,15 @@ export default function ChatPage() {
 }
 
 function Chat() {
-  const room = useSearchParams().get("room") || "general";
-  const { auth, members, group } = useAuth();
+  const params = useSearchParams();
+  const room = params.get("room") || "general";
+  const { auth, members, group, squads, mySquadIds } = useAuth();
+  // Before migration 005 runs there are no squads, so every room is club-wide.
+  const squadId = squads.length ? params.get("squad") || null : null;
+  const here: RoomRef = { room, squadId };
   const myId = auth!.user.id;
   const gid = group?.id ?? "";
-  const ck = `chat:${gid}:${room}`;
+  const ck = `chat:${gid}:${room}:${squadId ?? "club"}`;
   const [messages, setMessagesState] = useState<Message[]>(() => cached<Message[]>(ck) ?? []);
   const setMessages = (next: Message[] | ((prev: Message[]) => Message[])) =>
     setMessagesState((prev) => {
@@ -39,7 +43,10 @@ function Chat() {
       remember(ck, value.filter((m) => m.id > 0));
       return value;
     });
-  const [upcoming, setUpcoming] = useState<string[]>(() => cached<string[]>(`chat:upcoming:${gid}`) ?? []); // dates I'm in for
+  // Day chats for the days ahead I'm in for.
+  const [upcoming, setUpcoming] = useState<{ date: string; ref: RoomRef }[]>(
+    () => cached<{ date: string; ref: RoomRef }[]>(`chat:upcoming:${gid}`) ?? [],
+  );
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [reactions, setReactions] = useState<Reaction[]>([]);
@@ -54,11 +61,8 @@ function Chat() {
     if (!gid) return;
     let alive = true;
     setMessagesState(cached<Message[]>(ck) ?? []);
-    supabase
-      .from("messages")
-      .select("*")
-      .eq("group_id", gid)
-      .eq("room", room)
+    const q = supabase.from("messages").select("*").eq("group_id", gid).eq("room", room);
+    (squadId ? q.eq("squad_id", squadId) : q.is("squad_id", null))
       .order("created_at", { ascending: false })
       .limit(200)
       .then(async ({ data }) => {
@@ -78,13 +82,14 @@ function Chat() {
       });
 
     const ch = supabase
-      .channel(`room-${gid}-${room}`)
+      .channel(`room-${gid}-${room}-${squadId ?? "club"}`)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "messages", filter: `room=eq.${room}` },
         (p) => {
           const m = p.new as Message;
           if (m.group_id && m.group_id !== gid) return;
+          if ((m.squad_id ?? null) !== squadId) return;
           setMessages((prev) => {
             if (prev.some((x) => x.id === m.id)) return prev;
             // Replace my own "sending" copy if this is the saved version of it.
@@ -107,18 +112,28 @@ function Chat() {
       })
       .subscribe();
 
-    if (room === "general") {
-      // Day chats for the days ahead that I've said I'm in for.
-      supabase
-        .from("day_rsvps")
-        .select("play_date")
-        .eq("group_id", gid)
-        .eq("user_id", myId)
-        .eq("status", "in")
-        .gte("play_date", toISODate(new Date()))
-        .order("play_date")
-        .limit(6)
-        .then(({ data }) => alive && setUpcoming(remember(`chat:upcoming:${gid}`, (data ?? []).map((r) => r.play_date as string))));
+    if (room === "general" || room === "squad") {
+      const today = toISODate(new Date());
+      Promise.all([
+        supabase
+          .from("day_rsvps")
+          .select("play_date, squad_id")
+          .eq("group_id", gid)
+          .eq("user_id", myId)
+          .eq("status", "in")
+          .gte("play_date", today)
+          .order("play_date")
+          .limit(6),
+        supabase.from("combined_days").select("play_date").eq("group_id", gid).gte("play_date", today),
+      ]).then(([{ data }, combined]) => {
+        if (!alive) return;
+        const both = new Set((combined.data ?? []).map((r) => r.play_date as string));
+        const list = (data ?? []).map((r) => ({
+          date: r.play_date as string,
+          ref: dayRoom(r.play_date as string, (r.squad_id as string | null) ?? null, both.has(r.play_date as string)),
+        }));
+        setUpcoming(remember(`chat:upcoming:${gid}`, list));
+      });
     }
 
     return () => {
@@ -126,7 +141,7 @@ function Chat() {
       supabase.removeChannel(ch);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, myId, gid]);
+  }, [room, squadId, myId, gid]);
 
   useLayoutEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
@@ -142,7 +157,16 @@ function Chat() {
     // Show it right away; swap in the saved copy when the server answers.
     const tempId = -Date.now();
     const preview = photo ? URL.createObjectURL(photo) : null;
-    const temp: Message = { id: tempId, group_id: gid, room, user_id: myId, body, image_url: preview, created_at: new Date().toISOString() };
+    const temp: Message = {
+      id: tempId,
+      group_id: gid,
+      squad_id: squadId,
+      room,
+      user_id: myId,
+      body,
+      image_url: preview,
+      created_at: new Date().toISOString(),
+    };
     setMessages((prev) => [...prev, temp]);
     let image_url: string | null = null;
     if (photo) {
@@ -160,7 +184,14 @@ function Chat() {
     }
     const { data, error } = await supabase
       .from("messages")
-      .insert({ group_id: gid, room, user_id: myId, body, ...(image_url ? { image_url } : {}) })
+      .insert({
+        group_id: gid,
+        room,
+        user_id: myId,
+        body,
+        ...(squads.length ? { squad_id: squadId } : {}),
+        ...(image_url ? { image_url } : {}),
+      })
       .select()
       .single();
     if (error) {
@@ -212,32 +243,58 @@ function Chat() {
   }
 
   const dayDate = room.startsWith("day-") ? room.slice(4) : null;
-  const title = room === "general" ? "Group chat" : dayDate ? dayLabel(fromISODate(dayDate)) : "Court chat";
+  const clubName = group?.name ?? "Club chat";
+  const title = dayDate ? dayLabel(fromISODate(dayDate)) : roomTitle(here, squads, clubName);
+  const allowed = canSeeRoom(squads, mySquadIds, here);
+  // Club chat, then each of my squads' chats.
+  const tabs: RoomRef[] = [
+    { room: "general", squadId: null },
+    ...squads.filter((s) => mySquadIds.includes(s.id)).map((s) => ({ room: "squad", squadId: s.id })),
+  ];
 
   return (
     <main className="chat">
       <header className="chat-head">
-        {room !== "general" && (
+        {dayDate && (
           <Link href="/week" className="icon-btn" aria-label="Back to courts">
             ‹
           </Link>
         )}
         <div>
           <h1>{title}</h1>
-          {dayDate && <span className="muted small">{COURT_TIME_LABEL} court chat</span>}
-          {room === "general" && <GroupSwitcher />}
+          {dayDate && (
+            <span className="muted small">
+              {COURT_TIME_LABEL} court chat
+              {squads.length > 0 && ` · ${squadId ? roomTitle(here, squads, clubName) : "both squads"}`}
+            </span>
+          )}
+          {!dayDate && <span className="muted small block">{room === "general" ? "Everyone in the club" : "Just your squad"}</span>}
         </div>
       </header>
 
-      {room === "general" && upcoming.length > 0 && (
+      {!dayDate && tabs.length > 1 && (
+        <nav className="room-tabs" aria-label="Chats">
+          {tabs.map((t) => {
+            const on = t.room === room && t.squadId === squadId;
+            return (
+              <Link key={chatHref(t)} href={chatHref(t)} className={`chip ${on ? "on" : ""}`} replace>
+                {t.room === "general" ? clubName : roomTitle(t, squads, clubName)}
+              </Link>
+            );
+          })}
+        </nav>
+      )}
+
+      {!dayDate && upcoming.length > 0 && (
         <div className="chips">
-          {upcoming.map((d) => (
-            <Link key={d} href={`/chat?room=day-${d}`} className="chip">
-              {fromISODate(d).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+          {upcoming.map((u) => (
+            <Link key={u.date} href={chatHref(u.ref)} className="chip">
+              {fromISODate(u.date).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
             </Link>
           ))}
         </div>
       )}
+      {!allowed && <p className="muted center-text">This chat is for another squad.</p>}
 
       <div className="messages">
         {messages.length === 0 && <p className="muted center-text">No messages yet. Say hi 👋</p>}

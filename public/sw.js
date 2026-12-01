@@ -7,10 +7,10 @@ self.addEventListener("push", (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch {
-    data = { title: "Court Call", body: event.data ? event.data.text() : "" };
+    data = { title: "RYVL RIVALS", body: event.data ? event.data.text() : "" };
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || "Court Call", {
+    self.registration.showNotification(data.title || "RYVL RIVALS", {
       body: data.body || "",
       icon: "/icon-192.png",
       badge: "/icon-192.png",

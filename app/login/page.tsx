@@ -44,8 +44,8 @@ export default function LoginPage() {
       <div className="brand">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/icon.svg" alt="" width={72} height={72} />
-        <h1>Court Call</h1>
-        <p className="muted">Court signups and chat for your pickleball group</p>
+        <h1>RYVL RIVALS</h1>
+        <p className="muted">Courts, squads and chat for the club</p>
       </div>
 
       <form className="card form" onSubmit={submit}>
