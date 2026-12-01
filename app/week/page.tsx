@@ -8,7 +8,7 @@ import { Avatar } from "@/components/Avatar";
 import { GroupSwitcher } from "@/components/Groups";
 import type { DayRsvp } from "@/lib/types";
 import { COURT_SIZE, COURT_TIME_LABEL } from "@/lib/config";
-import { onFullCourt } from "@/lib/courts";
+import { onFullCourt } from "@/lib/lineup";
 import { cached, remember } from "@/lib/cache";
 import { getPushState, knownPushState, reportCourtChange, type PushState } from "@/lib/push";
 import { addDays, dayLabel, rangeLabel, startOfWeek, toISODate, weekDays } from "@/lib/dates";

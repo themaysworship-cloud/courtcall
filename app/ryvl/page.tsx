@@ -8,7 +8,7 @@ import { Avatar } from "@/components/Avatar";
 import { GroupSwitcher } from "@/components/Groups";
 import type { RyvlLevel, RyvlSignup } from "@/lib/types";
 import { COURT_SIZE, COURT_TIME_LABEL, RYVL_LEVELS, RYVL_PLACE } from "@/lib/config";
-import { onFullCourt } from "@/lib/courts";
+import { onFullCourt } from "@/lib/lineup";
 import { cached, remember } from "@/lib/cache";
 import { reportRyvlChange } from "@/lib/push";
 import { addDays, dayLabel, rangeLabel, startOfWeek, toISODate, weekDays } from "@/lib/dates";

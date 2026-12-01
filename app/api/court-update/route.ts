@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminClient, requestUser, sendPush } from "@/lib/server";
-import { onFullCourt } from "@/lib/courts";
+import { onFullCourt } from "@/lib/lineup";
 import { COURT_SIZE, COURT_TIME_LABEL, RYVL_PLACE } from "@/lib/config";
 
 export const runtime = "nodejs";
