@@ -33,6 +33,16 @@ export type Message = {
   created_at: string;
 };
 
+/** An admin's pin on a chat message. It stays until an admin unpins it. */
+export type Pin = {
+  message_id: number;
+  group_id: string;
+  squad_id: string | null;
+  room: string;
+  pinned_by: string | null;
+  pinned_at: string;
+};
+
 export type Reaction = { message_id: number; user_id: string; emoji: string };
 
 export type DayRsvp = {

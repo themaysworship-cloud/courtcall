@@ -7,7 +7,8 @@ import { cached, remember } from "@/lib/cache";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
 import { Avatar } from "@/components/Avatar";
-import type { Message, Reaction } from "@/lib/types";
+import type { Message, Pin, Reaction } from "@/lib/types";
+import { pinPreview, pinsForRoom } from "@/lib/pins";
 import { reportChatMessage } from "@/lib/push";
 import { canSeeRoom, chatHref, dayRoom, roomTitle, type RoomRef } from "@/lib/rooms";
 import { shrinkImage } from "@/lib/image";
@@ -29,7 +30,7 @@ export default function ChatPage() {
 function Chat() {
   const params = useSearchParams();
   const room = params.get("room") || "general";
-  const { auth, members, group, squads, mySquadIds } = useAuth();
+  const { auth, members, group, squads, mySquadIds, isAdmin } = useAuth();
   // Before migration 005 runs there are no squads, so every room is club-wide.
   const squadId = squads.length ? params.get("squad") || null : null;
   const here: RoomRef = { room, squadId };
@@ -52,6 +53,14 @@ function Chat() {
   const [reactions, setReactions] = useState<Reaction[]>([]);
   const [menuFor, setMenuFor] = useState<Message | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  // Admin pins for this room, newest first. They stay until an admin unpins them.
+  const [pins, setPinsState] = useState<Pin[]>(() => cached<Pin[]>(`pins:${ck}`) ?? []);
+  const setPins = (next: (prev: Pin[]) => Pin[]) =>
+    setPinsState((prev) => remember(`pins:${ck}`, pinsForRoom(next(prev), here)));
+  // Pinned messages older than the loaded 200 are fetched on their own.
+  const [pinnedExtra, setPinnedExtra] = useState<Record<number, Message>>({});
+  const [showPins, setShowPins] = useState(false);
+  const [flash, setFlash] = useState<number | null>(null);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -82,6 +91,18 @@ function Chat() {
         } else setReactions([]);
       });
 
+    setPinsState(cached<Pin[]>(`pins:${ck}`) ?? []);
+    setPinnedExtra({});
+    setShowPins(false);
+    const pq = supabase.from("message_pins").select("*").eq("group_id", gid).eq("room", room);
+    // Before migration 006 runs there is no pins table; the error just means no pins.
+    (squadId ? pq.eq("squad_id", squadId) : pq.is("squad_id", null)).then(({ data }) => {
+      if (!alive) return;
+      const list = (data ?? []) as Pin[];
+      setPins(() => list);
+      loadPinned(list.map((x) => x.message_id), () => alive);
+    });
+
     const ch = supabase
       .channel(`room-${gid}-${room}-${squadId ?? "club"}`)
       .on(
@@ -103,6 +124,22 @@ function Chat() {
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (p) => {
         const id = (p.old as Partial<Message>).id;
         setMessages((prev) => prev.filter((x) => x.id !== id));
+        setPins((prev) => prev.filter((x) => x.message_id !== id));
+      })
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "message_pins", filter: `room=eq.${room}` },
+        (p) => {
+          const pin = p.new as Pin;
+          if (pin.group_id !== gid || (pin.squad_id ?? null) !== squadId) return;
+          setPins((prev) => [...prev.filter((x) => x.message_id !== pin.message_id), pin]);
+          loadPinned([pin.message_id], () => alive);
+        },
+      )
+      // Unpins: a delete only carries the message id, so drop it by id.
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "message_pins" }, (p) => {
+        const id = (p.old as Partial<Pin>).message_id;
+        setPins((prev) => prev.filter((x) => x.message_id !== id));
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, (p) => {
         const r = (p.eventType === "DELETE" ? p.old : p.new) as Reaction;
@@ -225,6 +262,60 @@ function Chat() {
     if (error) setError(error.message);
   }
 
+  /** Fetch pinned messages that aren't among the loaded ones. */
+  async function loadPinned(ids: number[], alive: () => boolean) {
+    if (!ids.length) return;
+    const { data } = await supabase.from("messages").select("*").in("id", ids);
+    if (!alive() || !data) return;
+    setPinnedExtra((prev) => {
+      const next = { ...prev };
+      (data as Message[]).forEach((m) => (next[m.id] = m));
+      return next;
+    });
+  }
+
+  async function togglePin(m: Message) {
+    setMenuFor(null);
+    if (m.id < 0 || !isAdmin) return;
+    const pinned = pins.some((x) => x.message_id === m.id);
+    setError(null);
+    const { error } = await supabase.rpc(pinned ? "unpin_message" : "pin_message", { mid: m.id });
+    if (error) {
+      setError(error.message);
+      return;
+    }
+    navigator.vibrate?.(8);
+    setPins((prev) =>
+      pinned
+        ? prev.filter((x) => x.message_id !== m.id)
+        : [
+            ...prev.filter((x) => x.message_id !== m.id),
+            {
+              message_id: m.id,
+              group_id: gid,
+              squad_id: squadId,
+              room,
+              pinned_by: myId,
+              pinned_at: new Date().toISOString(),
+            },
+          ],
+    );
+    if (!pinned) setPinnedExtra((prev) => ({ ...prev, [m.id]: m }));
+  }
+
+  /** Scroll to a pinned message and highlight it. If it's too old to be loaded, show the pinned list instead. */
+  function jumpTo(id: number) {
+    const el = document.getElementById(`msg-${id}`);
+    if (!el) {
+      setShowPins(true);
+      return;
+    }
+    setShowPins(false);
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    setFlash(id);
+    setTimeout(() => setFlash((f) => (f === id ? null : f)), 1600);
+  }
+
   function pressStart(m: Message) {
     pressTimer.current = setTimeout(() => {
       navigator.vibrate?.(10);
@@ -247,6 +338,11 @@ function Chat() {
   const clubName = group?.name ?? "Club chat";
   const title = dayDate ? dayLabel(fromISODate(dayDate)) : roomTitle(here, squads, clubName);
   const allowed = canSeeRoom(squads, mySquadIds, here);
+  const byId = new Map<number, Message>();
+  Object.values(pinnedExtra).forEach((m) => byId.set(m.id, m));
+  messages.forEach((m) => m.id > 0 && byId.set(m.id, m));
+  const pinnedIds = new Set(pins.map((x) => x.message_id));
+  const topPin = pins[0];
   // Club chat, then each of my squads' chats.
   const tabs: RoomRef[] = [
     { room: "general", squadId: null },
@@ -297,6 +393,25 @@ function Chat() {
       )}
       {!allowed && <p className="muted center-text">This chat is for another squad.</p>}
 
+      {topPin && (
+        <div className="pinned-bar">
+          <button className="pinned-main" onClick={() => jumpTo(topPin.message_id)}>
+            <span className="pinned-icon" aria-hidden>
+              📌
+            </span>
+            <span className="pinned-text">
+              <span className="pinned-label">
+                Pinned{byId.get(topPin.message_id) ? ` · ${members[byId.get(topPin.message_id)!.user_id]?.full_name || "Member"}` : ""}
+              </span>
+              <span className="pinned-preview">{pinPreview(byId.get(topPin.message_id))}</span>
+            </span>
+          </button>
+          <button className="pinned-all" onClick={() => setShowPins(true)}>
+            {pins.length > 1 ? `All ${pins.length}` : "View"}
+          </button>
+        </div>
+      )}
+
       <div className="messages">
         {messages.length === 0 && <p className="muted center-text">No messages yet. Say hi 👋</p>}
         {messages.map((m, i) => {
@@ -314,10 +429,10 @@ function Chat() {
           const showDay = !prev || toISODate(new Date(prev.created_at)) !== toISODate(new Date(m.created_at));
           const author = members[m.user_id];
           return (
-            <div key={m.id}>
+            <div key={m.id} id={m.id > 0 ? `msg-${m.id}` : undefined}>
               {showDay && <div className="day-divider">{dayLabel(new Date(m.created_at))}</div>}
               <div
-                className={`msg ${mine ? "mine" : ""} ${startsGroup ? "first" : ""} ${endsGroup ? "last" : ""} ${m.id < 0 ? "sending" : ""}`}
+                className={`msg ${mine ? "mine" : ""} ${startsGroup ? "first" : ""} ${endsGroup ? "last" : ""} ${m.id < 0 ? "sending" : ""} ${flash === m.id ? "flash" : ""}`}
               >
                 {!mine && (
                   <div className="msg-avatar">
@@ -330,6 +445,7 @@ function Chat() {
                 )}
                 <div className="msg-col">
                   {startsGroup && !mine && <div className="msg-name">{author?.full_name || "Member"}</div>}
+                  {pinnedIds.has(m.id) && <div className="msg-pinned">📌 Pinned</div>}
                   <div
                     className={`bubble ${m.image_url ? "has-img" : ""}`}
                     title={messageTime(m.created_at)}
@@ -431,6 +547,11 @@ function Chat() {
                 Copy text
               </button>
             )}
+            {isAdmin && menuFor.id > 0 && (
+              <button className="menu-item" onClick={() => togglePin(menuFor)}>
+                {pinnedIds.has(menuFor.id) ? "Unpin" : "Pin to top"}
+              </button>
+            )}
             {menuFor.user_id === myId && menuFor.id > 0 && (
               <button className="menu-item danger" onClick={() => del(menuFor)}>
                 Delete message
@@ -438,6 +559,45 @@ function Chat() {
             )}
             <button className="menu-item" onClick={() => setMenuFor(null)}>
               Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showPins && (
+        <div className="sheet-backdrop" onClick={() => setShowPins(false)}>
+          <div className="sheet pins-sheet" onClick={(e) => e.stopPropagation()}>
+            <h2>Pinned · {pins.length}</h2>
+            {pins.length === 0 && <p className="muted">Nothing is pinned.</p>}
+            <ul className="pins-list">
+              {pins.map((pin) => {
+                const m = byId.get(pin.message_id);
+                return (
+                  <li key={pin.message_id}>
+                    <button className="pin-row" onClick={() => jumpTo(pin.message_id)}>
+                      <span className="pinned-label">
+                        {m ? members[m.user_id]?.full_name || "Member" : "Member"}
+                        {m && ` · ${messageTime(m.created_at)}`}
+                      </span>
+                      <span className="pin-body">
+                        {m?.image_url && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img className="pin-thumb" src={m.image_url} alt="Photo" />
+                        )}
+                        {m ? m.body || (m.image_url ? "" : "Pinned message") : "Pinned message"}
+                      </span>
+                    </button>
+                    {isAdmin && (
+                      <button className="link-btn" onClick={() => m && togglePin(m)} disabled={!m}>
+                        Unpin
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <button className="btn" onClick={() => setShowPins(false)}>
+              Close
             </button>
           </div>
         </div>

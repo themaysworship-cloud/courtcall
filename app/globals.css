@@ -332,3 +332,20 @@ button, .btn, .tab, .chip, .link-btn, .roster-item, .member-row { -webkit-user-s
 .squad-chip.both { background: var(--lime); color: var(--green-dark); }
 .squad-toggle .tab-tag { font-size: .72rem; }
 .inout button { font-size: .98rem; }
+
+/* Admin pins at the top of a chat */
+.pinned-bar { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 14px; background: #fffbea; border-bottom: 1px solid #efe3b0; }
+.pinned-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit; font: inherit; }
+.pinned-icon { font-size: 1rem; flex-shrink: 0; }
+.pinned-text { min-width: 0; display: flex; flex-direction: column; }
+.pinned-label { font-size: .72rem; font-weight: 700; color: #8a6d00; }
+.pinned-preview { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pinned-all { flex-shrink: 0; background: white; border: 1px solid #efe3b0; color: #6b5500; font-weight: 700; font-size: .8rem; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+.msg-pinned { font-size: .68rem; font-weight: 700; color: #8a6d00; margin: 0 8px 3px; }
+.msg.flash .bubble { box-shadow: 0 0 0 3px #f2d65c; transition: box-shadow .2s; }
+.pins-sheet h2 { font-size: 1.1rem; margin-bottom: 10px; }
+.pins-list { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; }
+.pins-list li { display: flex; align-items: flex-start; gap: 10px; background: #fbfcfa; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.pin-row { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit; font: inherit; }
+.pin-body { font-size: .95rem; white-space: pre-wrap; word-wrap: break-word; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.pin-thumb { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 10px; margin-bottom: 4px; }
