@@ -115,3 +115,35 @@ export async function reportChatMessage(id: number) {
     body: JSON.stringify({ id }),
   }).catch(() => {});
 }
+
+/** Signed-in POST to one of the app's alert routes. Alerts are best effort: failures are ignored. */
+async function postAlert(path: string, body: unknown): Promise<Response | null> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) return null;
+  return fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+}
+
+/** I just used an invite code (or picked my squad): tell the club's admins someone is waiting. */
+export function announceWaiting(groupId: string) {
+  postAlert("/api/member-waiting", { groupId });
+}
+
+/** I just let someone in: tell them. */
+export function announceApproved(groupId: string, userId: string) {
+  postAlert("/api/member-approved", { groupId, userId });
+}
+
+/** Send the alert for a nudge the database just recorded. */
+export function sendNudge(nudgeId: number) {
+  postAlert("/api/nudge", { id: nudgeId });
+}
+
+/** Alert the other person about my new 1 on 1 message (at most one alert per conversation until they read it). */
+export function reportDm(id: number) {
+  postAlert("/api/dm-notify", { id });
+}

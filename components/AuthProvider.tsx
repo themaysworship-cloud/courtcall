@@ -7,6 +7,12 @@ import type { Group, Profile, Role, Squad, SquadMember } from "@/lib/types";
 import { pickSquad, viewableSquads, type SquadView } from "@/lib/squads";
 import { cached, clearCache, remember } from "@/lib/cache";
 import { takePendingInvite, savePendingInvite, inviteFromPath } from "@/lib/invite";
+import { clubAccess } from "@/lib/approval";
+import { unreadCount, type DmThread } from "@/lib/dm";
+import { announceWaiting } from "@/lib/push";
+
+/** Profile columns everyone may read. Phone numbers come from my_phone() and, for admins, club_phones(). */
+export const PROFILE_COLS = "id, full_name, avatar_url, skill_level, bio, chat_alerts";
 
 type Ctx = {
   ready: boolean;
@@ -37,6 +43,16 @@ type Ctx = {
   /** Everyone's role in the club. */
   roles: Record<string, Role>;
   refreshSquads: () => Promise<void>;
+  /** join: no club yet. waiting: an admin hasn't let me in yet. in: approved. */
+  access: "join" | "waiting" | "in";
+  /** Clubs I'm waiting to get into. */
+  waitingGroups: Group[];
+  /** Phone numbers I'm allowed to see: my own, and everyone's if I'm an admin. */
+  phones: Record<string, string>;
+  /** My 1 on 1 conversations, newest first. */
+  dmThreads: DmThread[];
+  dmUnread: number;
+  refreshDms: () => Promise<void>;
 };
 
 const AuthContext = createContext<Ctx>({
@@ -62,6 +78,12 @@ const AuthContext = createContext<Ctx>({
   isAdmin: false,
   roles: {},
   refreshSquads: async () => {},
+  access: "join",
+  waitingGroups: [],
+  phones: {},
+  dmThreads: [],
+  dmUnread: 0,
+  refreshDms: async () => {},
 });
 
 export function useAuth() {
@@ -85,6 +107,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [squads, setSquads] = useState<Squad[]>([]);
   const [squadMembers, setSquadMembers] = useState<SquadMember[]>([]);
   const [roles, setRoles] = useState<Record<string, Role>>({});
+  const [waitingGroups, setWaitingGroups] = useState<Group[]>([]);
+  const [phones, setPhones] = useState<Record<string, string>>({});
+  const [dmThreads, setDmThreads] = useState<DmThread[]>(() => cached<DmThread[]>("dms") ?? []);
   const [squadId, setSquadId] = useState<string | null>(() =>
     typeof window === "undefined" ? null : localStorage.getItem(SQUAD_KEY),
   );
@@ -99,14 +124,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshGroups = useCallback(async () => {
     if (!userId) return [];
-    const { data: mine, error } = await supabase.from("group_members").select("group_id").eq("user_id", userId);
-    if (error) return groups; // offline or a hiccup: keep what we have
-    const ids = (mine ?? []).map((r) => r.group_id as string);
-    let list: Group[] = [];
+    type Row = { group_id: string; status?: "approved" | "pending" };
+    let res: { data: Row[] | null; error: unknown } = await supabase
+      .from("group_members")
+      .select("group_id, status")
+      .eq("user_id", userId);
+    // Before migration 007 there is no status column: everyone in a club is in.
+    if (res.error) res = await supabase.from("group_members").select("group_id").eq("user_id", userId);
+    if (res.error) return groups; // offline or a hiccup: keep what we have
+    const mine = res.data ?? [];
+    const ids = mine.map((r) => r.group_id);
+    let all: Group[] = [];
     if (ids.length) {
       const { data } = await supabase.from("groups").select("*").in("id", ids).order("created_at");
-      list = (data ?? []) as Group[];
+      all = (data ?? []) as Group[];
     }
+    const waitingIds = new Set(mine.filter((r) => r.status === "pending").map((r) => r.group_id));
+    const list = all.filter((g) => !waitingIds.has(g.id));
+    setWaitingGroups(all.filter((g) => waitingIds.has(g.id)));
     setGroups(remember("groups", list));
     setGroupsLoaded(true);
     return list;
@@ -116,20 +151,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const gid = group?.id;
   const refreshMembers = useCallback(async () => {
     if (!userId) return;
-    const { data: mine } = await supabase.from("profiles").select("*").eq("id", userId).single();
-    if (mine) setMe(remember("me", mine as Profile));
+    const [{ data: mine }, { data: myPhone }] = await Promise.all([
+      supabase.from("profiles").select(PROFILE_COLS).eq("id", userId).single(),
+      supabase.rpc("my_phone"),
+    ]);
+    if (mine) setMe(remember("me", { ...(mine as Profile), phone: (myPhone as string | null) ?? "" }));
     if (!gid) return;
-    const { data: rows } = await supabase.from("group_members").select("user_id, role").eq("group_id", gid);
+    type MRow = { user_id: string; role: Role; status?: string };
+    let rowsRes: { data: MRow[] | null; error: unknown } = await supabase
+      .from("group_members")
+      .select("user_id, role, status")
+      .eq("group_id", gid);
+    if (rowsRes.error) rowsRes = await supabase.from("group_members").select("user_id, role").eq("group_id", gid);
+    // People still waiting show only on the admins' Waiting for approval card, not as members.
+    const rows = (rowsRes.data ?? []).filter((r) => r.status !== "pending");
     const roleMap: Record<string, Role> = {};
     (rows ?? []).forEach((r) => (roleMap[r.user_id as string] = (r.role as Role) ?? "member"));
-    if (rows) setRoles(remember(`roles:${gid}`, roleMap));
-    const ids = (rows ?? []).map((r) => r.user_id as string);
+    if (rowsRes.data) setRoles(remember(`roles:${gid}`, roleMap));
+    const ids = rows.map((r) => r.user_id as string);
     if (!ids.length) return;
-    const { data } = await supabase.from("profiles").select("*").in("id", ids).order("full_name");
+    const [{ data }, { data: phoneRows }] = await Promise.all([
+      supabase.from("profiles").select(PROFILE_COLS).in("id", ids).order("full_name"),
+      // Admins only; everyone else gets an empty list from the database.
+      supabase.rpc("club_phones", { g: gid }),
+    ]);
     if (!data) return;
     const map: Record<string, Profile> = {};
-    data.forEach((p) => (map[p.id] = p as Profile));
+    (data as unknown as Profile[]).forEach((p) => (map[p.id] = p));
     setMembers(remember(`members:${gid}`, map));
+    const ph: Record<string, string> = {};
+    ((phoneRows ?? []) as { user_id: string; phone: string }[]).forEach((r) => (ph[r.user_id] = r.phone));
+    setPhones(ph);
   }, [userId, gid]);
 
   const refreshSquads = useCallback(async () => {
@@ -150,6 +202,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (sm) setSquadMembers(remember(`squadMembers:${gid}`, sm as SquadMember[]));
   }, [userId, gid]);
 
+  const refreshDms = useCallback(async () => {
+    if (!userId) return;
+    const { data, error } = await supabase.rpc("my_dm_threads");
+    if (!error && Array.isArray(data)) setDmThreads(remember("dms", data as DmThread[]));
+  }, [userId]);
+
   const joinGroup = useCallback(
     async (code: string) => {
       const { data, error } = await supabase.rpc("join_group", { code });
@@ -157,6 +215,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const id = data as string;
       await refreshGroups();
       switchGroup(id);
+      announceWaiting(id);
       return id;
     },
     [refreshGroups, switchGroup],
@@ -196,6 +255,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setGroupsLoaded(false);
         setMe(null);
         setIsOwner(false);
+        setWaitingGroups([]);
+        setPhones({});
+        setDmThreads([]);
       }
       setAuth(s);
     });
@@ -216,6 +278,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (data) {
           localStorage.setItem(GROUP_KEY, data as string);
           setGroupId(data as string);
+          announceWaiting(data as string);
         }
       }
       await refreshGroups();
@@ -223,6 +286,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setIsOwner(Boolean(owner));
     })();
   }, [userId, refreshGroups]);
+
+  // My own profile, even before I'm in a club (the waiting screen shows my photo and skill).
+  useEffect(() => {
+    if (!userId || gid) return;
+    refreshMembers();
+  }, [userId, gid, refreshMembers]);
+
+  // My 1 on 1 conversations: kept fresh for the unread count on the Chat tab.
+  const approved = groups.length > 0;
+  useEffect(() => {
+    if (!userId || !approved) return;
+    refreshDms();
+    const ch = supabase
+      .channel(`dms-${userId}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "dm_messages" }, () => refreshDms())
+      .on("postgres_changes", { event: "*", schema: "public", table: "dm_reads" }, () => refreshDms())
+      .subscribe();
+    const onShow = () => document.visibilityState === "visible" && refreshDms();
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      document.removeEventListener("visibilitychange", onShow);
+      supabase.removeChannel(ch);
+    };
+  }, [userId, approved, refreshDms]);
+
+  // Waiting for approval: notice the moment an admin lets me in.
+  const waiting = waitingGroups.length > 0 && groups.length === 0;
+  useEffect(() => {
+    if (!userId || !waiting) return;
+    const ch = supabase
+      .channel(`approval-${userId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "group_members", filter: `user_id=eq.${userId}` }, () =>
+        refreshGroups(),
+      )
+      .subscribe();
+    const t = setInterval(() => refreshGroups(), 20 * 1000);
+    const onShow = () => document.visibilityState === "visible" && refreshGroups();
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onShow);
+      supabase.removeChannel(ch);
+    };
+  }, [userId, waiting, refreshGroups]);
 
   // Members and squads of the club I'm looking at.
   useEffect(() => {
@@ -255,6 +362,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const role: Role = (userId && roles[userId]) || "member";
   const isAdmin = isOwner || role === "admin";
+  const access = clubAccess([
+    ...groups.map(() => ({ status: "approved" as const })),
+    ...waitingGroups.map(() => ({ status: "pending" as const })),
+  ]);
+  const myPhones = useMemo(
+    () => (userId && me?.phone ? { ...phones, [userId]: me.phone } : phones),
+    [phones, me, userId],
+  );
 
   return (
     <AuthContext.Provider
@@ -281,6 +396,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAdmin,
         roles,
         refreshSquads,
+        access,
+        waitingGroups,
+        phones: myPhones,
+        dmThreads,
+        dmUnread: unreadCount(dmThreads),
+        refreshDms,
       }}
     >
       {children}

@@ -1,14 +1,17 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useAuth } from "@/components/AuthProvider";
+import { PROFILE_COLS, useAuth } from "@/components/AuthProvider";
 import { Avatar } from "@/components/Avatar";
 import type { Profile } from "@/lib/types";
 import { digitsOnly, formatPhone } from "@/lib/phone";
 import { ClubName } from "@/components/SquadSwitcher";
 import { supabase } from "@/lib/supabase";
 import { inviteLink } from "@/lib/invite";
+import { membersForTab, memberTabs } from "@/lib/memberTabs";
+import { announceApproved } from "@/lib/push";
+import { openDm } from "@/lib/openDm";
 
 export default function MembersPage() {
   return (
@@ -19,24 +22,33 @@ export default function MembersPage() {
 }
 
 function Members() {
-  const { members, squads, roles, isAdmin, auth } = useAuth();
+  const { members, squads, squadMembers, roles, isAdmin, auth, phones } = useAuth();
   const params = useSearchParams();
   const router = useRouter();
   const [q, setQ] = useState("");
+  const [tab, setTab] = useState("all");
   const selected = params.get("u") ? members[params.get("u")!] : null;
+  const tabs = memberTabs(squads);
+  const myId = auth?.user.id;
 
+  const everyone = useMemo(
+    () => Object.values(members).sort((a, b) => (a.full_name || "").localeCompare(b.full_name || "")),
+    [members],
+  );
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const digits = q.replace(/\D/g, "");
-    return Object.values(members)
-      .filter(
-        (p) =>
-          !needle ||
-          p.full_name.toLowerCase().includes(needle) ||
-          (digits.length > 0 && p.phone.replace(/\D/g, "").includes(digits)),
-      )
-      .sort((a, b) => a.full_name.localeCompare(b.full_name));
-  }, [members, q]);
+    const onTab = new Set(membersForTab(everyone.map((p) => p.id), squadMembers, tab));
+    return everyone.filter(
+      (p) =>
+        onTab.has(p.id) &&
+        (!needle ||
+          (p.full_name || "").toLowerCase().includes(needle) ||
+          // Only admins have numbers to search by.
+          (digits.length > 0 && (phones[p.id] ?? "").replace(/\D/g, "").includes(digits))),
+    );
+  }, [everyone, squadMembers, tab, q, phones]);
+  const tabCount = (id: string) => membersForTab(everyone.map((p) => p.id), squadMembers, id).length;
 
   return (
     <main className="page">
@@ -48,11 +60,28 @@ function Members() {
         </div>
         <InviteButton />
       </header>
+      {isAdmin && <WaitingForApproval />}
       {isAdmin && <PendingRequests />}
       {isAdmin && <InviteCodeCard />}
-      <input className="search" placeholder="Search by name or number" value={q} onChange={(e) => setQ(e.target.value)} />
+      {tabs.length > 1 && (
+        <div className="segmented member-tabs" role="tablist" aria-label="Squads">
+          {tabs.map((t) => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? "on" : ""} onClick={() => setTab(t.id)}>
+              {t.label}
+              <span className="tab-count">{tabCount(t.id)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <input
+        className="search"
+        placeholder={isAdmin ? "Search by name or number" : "Search by name"}
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
 
       <ul className="member-list card">
+        {list.length === 0 && <li className="muted small empty-row">Nobody here yet.</li>}
         {list.map((p) => (
           <li key={p.id}>
             <button className="member-row" onClick={() => router.push(`/members?u=${p.id}`)}>
@@ -62,13 +91,18 @@ function Members() {
                   {p.full_name || "New member"} {roles[p.id] === "admin" && <span className="tag admin">Admin</span>}
                 </strong>
                 <span className="muted small">
-                  {p.phone ? formatPhone(p.phone) : "No phone yet"}
-                  {p.skill_level ? ` · ${p.skill_level}` : ""}
+                  {isAdmin ? (phones[p.id] ? formatPhone(phones[p.id]) : "No phone yet") : p.skill_level ? `Skill ${p.skill_level}` : ""}
+                  {isAdmin && p.skill_level ? ` · ${p.skill_level}` : ""}
                 </span>
                 <SquadChips userId={p.id} />
               </div>
             </button>
-            {p.phone && <ContactButtons profile={p} compact />}
+            {p.id !== myId &&
+              (isAdmin && phones[p.id] ? (
+                <ContactButtons profile={p} phone={phones[p.id]} compact />
+              ) : (
+                <MessageButton userId={p.id} name={p.full_name} compact />
+              ))}
           </li>
         ))}
       </ul>
@@ -81,13 +115,22 @@ function Members() {
             {selected.skill_level && <span className="pill">{selected.skill_level}</span>}
             <SquadChips userId={selected.id} />
             {selected.bio && <p>{selected.bio}</p>}
-            {selected.phone ? (
+            {selected.id === myId ? (
+              phones[selected.id] && <p className="phone-big">{formatPhone(phones[selected.id])}</p>
+            ) : isAdmin ? (
               <>
-                <p className="phone-big">{formatPhone(selected.phone)}</p>
-                <ContactButtons profile={selected} />
+                {phones[selected.id] ? (
+                  <>
+                    <p className="phone-big">{formatPhone(phones[selected.id])}</p>
+                    <ContactButtons profile={selected} phone={phones[selected.id]} />
+                  </>
+                ) : (
+                  <p className="muted">No phone number added yet.</p>
+                )}
+                <MessageButton userId={selected.id} name={selected.full_name} />
               </>
             ) : (
-              <p className="muted">No phone number added yet.</p>
+              <MessageButton userId={selected.id} name={selected.full_name} primary />
             )}
             {isAdmin && (
               <AdminControls
@@ -107,8 +150,45 @@ function Members() {
   );
 }
 
-function ContactButtons({ profile, compact }: { profile: Profile; compact?: boolean }) {
-  const tel = digitsOnly(profile.phone);
+/** Start (or open) a private conversation. */
+function MessageButton({ userId, name, compact, primary }: { userId: string; name: string; compact?: boolean; primary?: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function go() {
+    setBusy(true);
+    setError(null);
+    const r = await openDm(userId);
+    if ("error" in r) {
+      setError(r.error);
+      setBusy(false);
+    } else router.push(`/chat/dm?t=${r.threadId}`);
+  }
+  return (
+    <>
+      <button
+        className={compact ? "btn ghost msg-btn compact" : `btn ${primary ? "primary" : "ghost"} msg-btn full`}
+        disabled={busy}
+        onClick={go}
+        aria-label={`Message ${name || "this member"}`}
+      >
+        {compact ? <MessageGlyph /> : busy ? "Opening…" : "Message"}
+      </button>
+      {error && !compact && <p className="error">{error}</p>}
+    </>
+  );
+}
+
+function MessageGlyph() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />
+    </svg>
+  );
+}
+
+function ContactButtons({ profile, phone, compact }: { profile: Profile; phone: string; compact?: boolean }) {
+  const tel = digitsOnly(phone);
   return (
     <div className={compact ? "contact compact" : "contact"}>
       <a className="btn ghost" href={`sms:${tel}`} aria-label={`Text ${profile.full_name}`}>
@@ -176,12 +256,114 @@ function SquadChips({ userId }: { userId: string }) {
   );
 }
 
+type Waiter = { user_id: string; joined_at: string; profile: Profile | null; squads: string[] };
+
+/** Admins: people who used the invite and are waiting to get in. One tap lets them into the club and their squad. */
+function WaitingForApproval() {
+  const { group, squads, refreshSquads, refreshMembers } = useAuth();
+  const [list, setList] = useState<Waiter[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const gid = group?.id;
+
+  const load = useCallback(async () => {
+    if (!gid) return;
+    const { data: rows, error } = await supabase
+      .from("group_members")
+      .select("user_id, joined_at")
+      .eq("group_id", gid)
+      .eq("status", "pending")
+      .order("joined_at");
+    if (error || !rows) return setList([]); // before migration 007: nobody waits
+    const ids = rows.map((r) => r.user_id as string);
+    if (!ids.length) return setList([]);
+    const [{ data: people }, { data: picks }] = await Promise.all([
+      supabase.from("profiles").select(PROFILE_COLS).in("id", ids),
+      supabase.from("squad_members").select("user_id, squad_id").in("user_id", ids),
+    ]);
+    setList(
+      rows.map((r) => ({
+        user_id: r.user_id as string,
+        joined_at: r.joined_at as string,
+        profile: ((people ?? []) as unknown as Profile[]).find((p) => p.id === r.user_id) ?? null,
+        squads: (picks ?? []).filter((x) => x.user_id === r.user_id).map((x) => x.squad_id as string),
+      })),
+    );
+  }, [gid]);
+
+  useEffect(() => {
+    load();
+    if (!gid) return;
+    const ch = supabase
+      .channel(`waiting-${gid}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "group_members" }, () => load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "squad_members" }, () => load())
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [gid, load]);
+
+  if (!list.length || !gid) return null;
+
+  async function decide(w: Waiter, yes: boolean) {
+    const name = w.profile?.full_name || "this person";
+    if (!yes && !confirm(`Turn down ${name}? They'd need the invite link and a new approval to try again.`)) return;
+    setBusy(w.user_id);
+    setError(null);
+    const { error } = await supabase.rpc(yes ? "approve_member" : "decline_member", { g: gid, target: w.user_id });
+    if (error) setError(error.message);
+    else if (yes) announceApproved(gid!, w.user_id);
+    await Promise.all([load(), refreshMembers(), refreshSquads()]);
+    setBusy(null);
+  }
+
+  return (
+    <section className="card waiting-list">
+      <h2>
+        Waiting for approval <span className="count-badge">{list.length}</span>
+      </h2>
+      {error && <p className="error">{error}</p>}
+      <ul className="member-list">
+        {list.map((w) => {
+          const names = squads.filter((s) => w.squads.includes(s.id)).map((s) => s.name);
+          return (
+            <li key={w.user_id} className="waiter">
+              <div className="member-row">
+                <Avatar profile={w.profile} size={44} />
+                <div className="member-info">
+                  <strong>{w.profile?.full_name || "New member"}</strong>
+                  <span className="muted small">
+                    {w.profile?.skill_level ? `Skill ${w.profile.skill_level}` : "No skill level yet"}
+                    {" · "}
+                    {names.length ? `wants ${names.join(" and ")}` : "hasn't picked a squad yet"}
+                  </span>
+                </div>
+              </div>
+              <div className="waiter-actions">
+                <button className="btn primary" disabled={busy !== null} onClick={() => decide(w, true)}>
+                  {busy === w.user_id ? "One sec…" : "Approve"}
+                </button>
+                <button className="btn ghost" disabled={busy !== null} onClick={() => decide(w, false)}>
+                  Turn down
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="muted small">Approving lets them into the club and the squad they picked.</p>
+    </section>
+  );
+}
+
 /** Admins: squad requests waiting for approval. */
 function PendingRequests() {
   const { squads, squadMembers, members, refreshSquads } = useAuth();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const pending = squadMembers.filter((m) => m.status === "pending");
+  // New people's squad picks are approved along with them (Waiting for approval); this card is for members.
+  const pending = squadMembers.filter((m) => m.status === "pending" && members[m.user_id]);
   if (!pending.length) return null;
   async function decide(userId: string, squadId: string, yes: boolean) {
     setBusy(userId + squadId);

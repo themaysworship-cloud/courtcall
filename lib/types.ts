@@ -1,7 +1,8 @@
 export type Profile = {
   id: string;
   full_name: string;
-  phone: string;
+  /** Only your own number, or everyone's for admins (migration 007). Not on other people's profiles. */
+  phone?: string;
   avatar_url: string | null;
   skill_level: string | null;
   bio: string | null;

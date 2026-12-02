@@ -7,6 +7,7 @@ import { useAuth } from "./AuthProvider";
 import { isConfigured } from "@/lib/supabase";
 import { ChatIcon, CourtIcon, InfoIcon, MeIcon, PeopleIcon } from "./Icons";
 import { JoinScreen } from "./Groups";
+import { WaitingScreen } from "./Waiting";
 import { opensWithoutSignIn } from "@/lib/auth";
 
 const TABS = [
@@ -18,7 +19,7 @@ const TABS = [
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { ready, auth, groups, groupsLoaded } = useAuth();
+  const { ready, auth, groups, groupsLoaded, waitingGroups, dmUnread } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const isLogin = pathname === "/login";
@@ -55,17 +56,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
     );
   if (isOpenPage) return <>{children}</>;
-  if (groupsLoaded && groups.length === 0) return <JoinScreen />;
+  if (groupsLoaded && groups.length === 0) return waitingGroups.length > 0 ? <WaitingScreen /> : <JoinScreen />;
+  // A 1 on 1 conversation opens full screen, without the tab bar.
+  const fullScreen = pathname.startsWith("/chat/dm");
 
   return (
-    <div className="shell">
+    <div className={fullScreen ? "shell full-screen" : "shell"}>
       <div className="content">{children}</div>
-      <nav className="tabbar">
+      <nav className="tabbar" hidden={fullScreen}>
         {TABS.map((t) => {
           const active = pathname.startsWith(t.href.split("/").slice(0, 2).join("/"));
           return (
             <Link key={t.href} href={t.href} className={active ? "tab active" : "tab"}>
-              <t.Icon size={24} />
+              <span className="tab-icon">
+                <t.Icon size={24} />
+                {t.href === "/chat" && dmUnread > 0 && (
+                  <span className="tab-badge" aria-label={`${dmUnread} unread conversations`}>
+                    {dmUnread > 9 ? "9+" : dmUnread}
+                  </span>
+                )}
+              </span>
               <span>{t.label}</span>
             </Link>
           );

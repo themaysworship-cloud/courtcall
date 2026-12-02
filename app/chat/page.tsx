@@ -7,6 +7,7 @@ import { cached, remember } from "@/lib/cache";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
 import { Avatar } from "@/components/Avatar";
+import { ChatSwitch } from "@/components/ChatSwitch";
 import type { Message, Pin, Reaction } from "@/lib/types";
 import { pinPreview, pinsForRoom } from "@/lib/pins";
 import { reportChatMessage } from "@/lib/push";
@@ -369,6 +370,7 @@ function Chat() {
         </div>
       </header>
 
+      {!dayDate && <ChatSwitch active="groups" />}
       {!dayDate && tabs.length > 1 && (
         <nav className="room-tabs" aria-label="Chats">
           {tabs.map((t) => {

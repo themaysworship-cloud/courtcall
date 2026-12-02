@@ -47,6 +47,7 @@ export async function POST(req: Request) {
     .select("user_id, role")
     .eq("group_id", gid)
     .eq("user_id", actor)
+    .eq("status", "approved")
     .maybeSingle();
   if (!membership) return NextResponse.json({ error: "not in this group" }, { status: 403 });
 

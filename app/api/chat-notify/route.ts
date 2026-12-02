@@ -33,7 +33,7 @@ export async function POST(req: Request) {
   const gid = msg.group_id as string;
   const squadId = (msg.squad_id as string | null) ?? null;
   const [{ data: inGroup }, { data: groupRow }, { data: squadRows }] = await Promise.all([
-    admin.from("group_members").select("user_id").eq("group_id", gid),
+    admin.from("group_members").select("user_id").eq("group_id", gid).eq("status", "approved"),
     admin.from("groups").select("name").eq("id", gid).single(),
     admin.from("squads").select("*").eq("group_id", gid),
   ]);

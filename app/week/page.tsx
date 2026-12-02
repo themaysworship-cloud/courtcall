@@ -13,16 +13,27 @@ import { canSignUp } from "@/lib/squads";
 import { chatHref, dayRoom } from "@/lib/rooms";
 import { cached, remember } from "@/lib/cache";
 import { getPushState, knownPushState, reportCourtChange, type PushState } from "@/lib/push";
-import { addDays, dayLabel, rangeLabel, startOfWeek, toISODate, weekDays } from "@/lib/dates";
+import { addDays, dayLabel, fromISODate, rangeLabel, startOfWeek, toISODate, weekDays } from "@/lib/dates";
+import { courtNeed, nudgeCandidates } from "@/lib/nudge";
+import { sendNudge } from "@/lib/push";
+
+/** Opened from a nudge: /week?d=2026-12-10&s=<squad>. */
+function linkedDay(): { date: string | null; squad: string | null } {
+  if (typeof window === "undefined") return { date: null, squad: null };
+  const p = new URLSearchParams(window.location.search);
+  const d = p.get("d");
+  return { date: d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null, squad: p.get("s") };
+}
 
 let savedScroll: number | null = null;
 
 export default function WeekPage() {
-  const { auth, members, group, squads, squadMembers, mySquadIds, squadViews, squad, isAdmin } = useAuth();
+  const { auth, members, group, squads, squadMembers, mySquadIds, squadViews, squad, isAdmin, switchSquad } = useAuth();
   const viewOnly = squadViews.find((v) => v.squad.id === squad?.id)?.access === "view";
   const myId = auth!.user.id;
   const gid = group?.id ?? "";
-  const [sunday, setSunday] = useState(() => startOfWeek(new Date()));
+  const [link] = useState(linkedDay);
+  const [sunday, setSunday] = useState(() => startOfWeek(link.date ? fromISODate(link.date) : new Date()));
   const [rsvps, setRsvps] = useState<DayRsvp[]>(
     () => cached<DayRsvp[]>(`week:${gid}:${toISODate(startOfWeek(new Date()))}`) ?? [],
   );
@@ -39,6 +50,12 @@ export default function WeekPage() {
   useEffect(() => {
     getPushState().then(setPush);
   }, []);
+  // A nudge opens that squad's list.
+  useEffect(() => {
+    if (link.squad && squadViews.some((v) => v.squad.id === link.squad)) switchSquad(link.squad);
+  }, [link.squad, squadViews, switchSquad]);
+  const [nudged, setNudged] = useState<{ play_date: string; target: string }[]>([]);
+  const [openNudge, setOpenNudge] = useState<string | null>(link.date);
 
   const days = useMemo(() => weekDays(sunday), [sunday]);
   const from = toISODate(days[0]);
@@ -69,6 +86,9 @@ export default function WeekPage() {
     ]);
     if (error) setError(error.message);
     if (!error) setRsvps(remember(key, (data ?? []) as DayRsvp[]));
+    // Before migration 007 there is no nudges table; nobody has been nudged.
+    const n = await supabase.from("nudges").select("play_date, target").eq("group_id", gid).gte("play_date", from).lte("play_date", to);
+    if (!n.error) setNudged((n.data ?? []) as { play_date: string; target: string }[]);
     if (!combined.error) setCombinedDays(remember(combinedKey, (combined.data ?? []).map((r) => r.play_date as string)));
     setLoaded(true);
   }, [gid, key, combinedKey, from, to]);
@@ -93,6 +113,7 @@ export default function WeekPage() {
         });
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "combined_days" }, () => load())
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "nudges" }, () => load())
       .subscribe((status) => {
         // After a dropped connection (phone asleep, signal lost), catch up once.
         if (status === "SUBSCRIBED") load();
@@ -109,7 +130,10 @@ export default function WeekPage() {
   // First visit: open on today. Coming back from another tab: return to where you were.
   useLayoutEffect(() => {
     if (scrolled.current) return;
-    if (savedScroll !== null) {
+    if (link.date && loaded) {
+      scrolled.current = true;
+      todayRef.current?.scrollIntoView({ block: "start" });
+    } else if (savedScroll !== null && !link.date) {
       scrolled.current = true;
       window.scrollTo(0, savedScroll);
     } else if (loaded) {
@@ -147,6 +171,21 @@ export default function WeekPage() {
       load(); // pick up the server's time and guest flag
       reportCourtChange(gid, date, mineRow?.status === "in" && status === "out");
     }
+  }
+
+  const [nudging, setNudging] = useState<string | null>(null);
+  async function nudge(date: string, target: string, listSquad: string | null) {
+    if (!listSquad) return;
+    setNudging(date + target);
+    setError(null);
+    const { data, error } = await supabase.rpc("nudge", { g: gid, d: date, target, s: listSquad });
+    if (error) setError(error.message);
+    else {
+      navigator.vibrate?.(10);
+      setNudged((prev) => [...prev, { play_date: date, target }]);
+      sendNudge(Number(data));
+    }
+    setNudging(null);
   }
 
   async function setCombined(date: string, on: boolean) {
@@ -243,11 +282,19 @@ export default function WeekPage() {
         // Say which list a tap puts you on, when there's more than one squad.
         const signLabel = hasSquads && squad && squads.length > 1 ? (combined ? " · both" : ` · ${squad.name}`) : "";
         const canChange = isAdmin && hasSquads && squads.length > 1 && canUndoCombine(iso, now);
+        // Nudges: approved members of this list (both squads on a combined day) who haven't answered.
+        const listSquadId = hasSquads ? (squad?.id ?? null) : null;
+        const candidates =
+          listSquadId && !past && !locked && !(viewOnly && !combined)
+            ? nudgeCandidates({ rows: dayRows, squadMembers, squadId: listSquadId, combined, myId }).filter((id) => members[id])
+            : [];
+        const need = courtNeed(ins);
+        const canNudge = candidates.length > 0;
 
         return (
           <section
             key={iso}
-            ref={iso === today ? todayRef : undefined}
+            ref={iso === (link.date ?? today) ? todayRef : undefined}
             className={`day ${iso === today ? "today" : ""} ${past ? "past" : ""}`}
           >
             <article className={`card optin ${combined ? "combined" : ""}`}>
@@ -348,9 +395,58 @@ export default function WeekPage() {
                   <b>Out:</b> {outs.map((r) => firstName(r.user_id)).join(", ")}
                 </div>
               )}
-              {!locked && noAnswer.length > 0 && (
+              {!locked && noAnswer.length > 0 && !canNudge && (
                 <div className="who-line">
                   <b>No answer yet:</b> {noAnswer.map((p) => p.full_name.split(" ")[0] || "Member").join(", ")}
+                </div>
+              )}
+              {canNudge && (
+                <div className={`nudge-box ${openNudge === iso ? "open" : ""}`}>
+                  <button
+                    className="nudge-toggle"
+                    aria-expanded={openNudge === iso}
+                    onClick={() => setOpenNudge(openNudge === iso ? null : iso)}
+                  >
+                    <span>
+                      <b>Fill court {need.court}</b>
+                      <span className="muted">
+                        {" "}
+                        · {candidates.length} {candidates.length === 1 ? "hasn't" : "haven't"} answered
+                      </span>
+                    </span>
+                    <span className="nudge-chev" aria-hidden>
+                      ›
+                    </span>
+                  </button>
+                  {openNudge === iso && (
+                    <ul className="nudge-list">
+                      {candidates.map((id) => {
+                        const done = nudged.some((n) => n.play_date === iso && n.target === id);
+                        return (
+                          <li key={id}>
+                            <Link href={`/members?u=${id}`} className="nudge-who">
+                              <Avatar profile={members[id]} size={34} />
+                              <span>{members[id]?.full_name || "Member"}</span>
+                            </Link>
+                            {done ? (
+                              <span className="nudge-done">Nudged ✓</span>
+                            ) : (
+                              <button
+                                className="nudge-btn"
+                                disabled={nudging !== null}
+                                onClick={() => nudge(iso, id, listSquadId)}
+                              >
+                                {nudging === iso + id ? "…" : "Nudge"}
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                      <li className="nudge-note muted small">
+                        They get one alert: &quot;Court {need.court} needs {need.need} more.&quot; One nudge per person a day.
+                      </li>
+                    </ul>
+                  )}
                 </div>
               )}
 

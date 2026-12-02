@@ -22,7 +22,7 @@ export default function ProfilePage() {
   useEffect(() => {
     if (!me) return;
     setFullName(me.full_name);
-    setPhone(me.phone);
+    setPhone(me.phone ?? "");
     setSkill(me.skill_level ?? "");
     setBio(me.bio ?? "");
   }, [me]);
