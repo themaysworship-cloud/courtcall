@@ -61,6 +61,14 @@ Run `supabase/migrations/006_pins_and_about.sql` in the Supabase SQL Editor afte
 - The database checks for an admin, so members can see pins but can't pin or unpin. Pinning sends no alert.
 - A new **About** tab shows what the club is, its rules and how the app works. Every member can read it. Admins tap **Edit**, change the text and tap **Save for everyone**; the database refuses edits from anyone else. The migration adds a first draft only when there's no About yet, so rerunning it keeps edits. In the text, `## ` starts a heading, `- ` starts a list item, and https:// links can be tapped.
 
+## Stress-test fixes (also in migration 006)
+
+- In/Out closes at 5:00am Denver time on each day, and past days can't change. The database refuses late changes and the Courts screen shows the day as locked.
+- The server sets every chat message's time, and only real chats (club, squad, day) are allowed. Each chat alert, each "X dropped out" alert and each combine or split alert goes out once.
+- Taking someone out of a squad takes them off that squad's upcoming lists. **Remove from club** (on a member, admins only) takes them off every upcoming list and clears their squads, so the old invite link needs a new squad approval. **New invite code** (Members, admins only) makes the old link stop working. The app owner can't be removed or lose admin.
+- **Forgot password?** on the sign-in screen emails a reset link to `/reset-password`. In Supabase > Authentication > URL Configuration, add `https://YOUR-SITE/reset-password` to Redirect URLs (and make sure Site URL is the live address).
+- If 005 is ever rerun after 006, rerun 006 too: 006 replaces some of 005's functions.
+
 ## Tests
 
 `npm test` runs the unit tests (courts, squads, lineup, alerts, chat rooms) and runs migrations 005 and 006 twice in PGlite (Postgres inside Node) to prove a rerun is safe.

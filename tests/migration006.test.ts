@@ -115,8 +115,8 @@ beforeAll(async () => {
 
   msg.club1 = await post(U.a30, "general", null, "club hello");
   msg.club2 = await post(U.c35, "general", null, "club rules");
-  msg.sq30 = await post(U.a30, "general", sq30, "3.0 squad note");
-  msg.sq40 = await post(U.d40, "general", sq40, "4.0 squad note");
+  msg.sq30 = await post(U.a30, "squad", sq30, "3.0 squad note");
+  msg.sq40 = await post(U.d40, "squad", sq40, "4.0 squad note");
   msg.day40 = await post(U.d40, "day-2026-12-10", sq40, "4.0 day note");
   msg.day30 = await post(U.a30, "day-2026-12-10", sq30, "3.0 day note");
   msg.combined = await post(U.c35, "day-2026-12-11", null, "combined day note");
@@ -145,8 +145,8 @@ describe("migration 006: admin pins", () => {
     await pin(U.b40, msg.sq40);
     await pin(U.b40, msg.day30);
     await pin(U.colten, msg.combined);
-    expect(await pinnedIds(U.a30, "general", sq30)).toEqual([msg.sq30]);
-    expect(await pinnedIds(U.d40, "general", sq40)).toEqual([msg.sq40]);
+    expect(await pinnedIds(U.a30, "squad", sq30)).toEqual([msg.sq30]);
+    expect(await pinnedIds(U.d40, "squad", sq40)).toEqual([msg.sq40]);
     expect(await pinnedIds(U.a30, "day-2026-12-10", sq30)).toEqual([msg.day30]);
     expect(await pinnedIds(U.d40, "day-2026-12-11", null)).toEqual([msg.combined]);
     for (const id of [msg.sq30, msg.sq40, msg.day30, msg.combined]) await unpin(U.colten, id);
@@ -155,7 +155,7 @@ describe("migration 006: admin pins", () => {
   it("an admin can pin in a squad chat they're not in", async () => {
     // b40 is a club admin but not in the 3.0 – 3.5 squad.
     await pin(U.b40, msg.sq30);
-    expect(await pinnedIds(U.a30, "general", sq30)).toEqual([msg.sq30]);
+    expect(await pinnedIds(U.a30, "squad", sq30)).toEqual([msg.sq30]);
     await unpin(U.b40, msg.sq30);
   });
 
@@ -226,7 +226,7 @@ describe("migration 006: admin pins", () => {
       `select room, squad_id, group_id, pinned_by from public.message_pins where message_id = $1`,
       [msg.sq40],
     );
-    expect(r.rows[0]).toEqual({ room: "general", squad_id: sq40, group_id: club, pinned_by: U.colten });
+    expect(r.rows[0]).toEqual({ room: "squad", squad_id: sq40, group_id: club, pinned_by: U.colten });
     await unpin(U.colten, msg.sq40);
   });
 

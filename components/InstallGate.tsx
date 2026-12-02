@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { inviteFromPath, savePendingInvite } from "@/lib/invite";
+import { RESET_PATH } from "@/lib/auth";
 
 /**
  * On phones, Court Call has to be opened from the home screen (so notifications and sign-in work like a real app).
@@ -68,7 +69,9 @@ export function InstallGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const p = detect();
     setPlatform(p);
-    setShow(p !== "desktop" && !isStandalone() && sessionStorage.getItem(SKIP_KEY) !== "1");
+    // The password reset link opens in the phone's browser: let it through so the reset can finish there.
+    const resetting = window.location.pathname === RESET_PATH;
+    setShow(p !== "desktop" && !isStandalone() && !resetting && sessionStorage.getItem(SKIP_KEY) !== "1");
     const onPrompt = (e: Event) => {
       e.preventDefault();
       setInstallEvent(e as BeforeInstallPromptEvent);

@@ -67,6 +67,11 @@ export function canUndoCombine(playDate: string, now: Date): boolean {
   return clubWallClock(now) < `${playDate} ${COMBINE_CUTOFF}`;
 }
 
+/** In/Out closes at 5:00am Denver time on the play date, and past days stay closed. The database enforces the same rule. */
+export function dayLocked(playDate: string, now: Date): boolean {
+  return !canUndoCombine(playDate, now);
+}
+
 /** The lineup for one squad's list on one date. On a combined day both squads share one list, with no guests. */
 export function dayLineup(rows: DayRsvp[], squadId: string, combined: boolean, courtSize = COURT_SIZE): Lineup {
   const list = combined ? rows.map((r) => ({ ...r, guest: false })) : rows.filter((r) => r.squad_id === squadId);

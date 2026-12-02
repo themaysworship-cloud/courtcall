@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminClient, requestUser, sendPush } from "@/lib/server";
 import { canSeeRoom, chatHref } from "@/lib/rooms";
+import { chatAlertKey } from "@/lib/alertKeys";
 import type { Squad } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -21,10 +22,12 @@ export async function POST(req: Request) {
   if (!id) return NextResponse.json({ error: "missing message" }, { status: 400 });
 
   const { data: msg } = await admin.from("messages").select("*").eq("id", id).single();
-  // Only the author can announce their own fresh message.
+  // Only the author can announce their own fresh message (the database sets the time), and only once.
   if (!msg || msg.user_id !== actor || Date.now() - new Date(msg.created_at).getTime() > 2 * 60 * 1000) {
     return NextResponse.json({ sent: 0 });
   }
+  const { data: first, error: claimError } = await admin.rpc("claim_alert", { k: chatAlertKey(msg.id as number) });
+  if (claimError || first !== true) return NextResponse.json({ sent: 0 });
 
   const room = msg.room as string;
   const gid = msg.group_id as string;

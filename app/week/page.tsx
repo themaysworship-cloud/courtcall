@@ -8,7 +8,7 @@ import { Avatar } from "@/components/Avatar";
 import { ClubName, SquadPicker, SquadSwitcher } from "@/components/SquadSwitcher";
 import type { DayRsvp } from "@/lib/types";
 import { COURT_SIZE, COURT_TIME_LABEL } from "@/lib/config";
-import { buildLineup, canUndoCombine, dayLineup, type Lineup } from "@/lib/lineup";
+import { buildLineup, canUndoCombine, dayLineup, dayLocked, type Lineup } from "@/lib/lineup";
 import { canSignUp } from "@/lib/squads";
 import { chatHref, dayRoom } from "@/lib/rooms";
 import { cached, remember } from "@/lib/cache";
@@ -44,6 +44,12 @@ export default function WeekPage() {
   const from = toISODate(days[0]);
   const to = toISODate(days[days.length - 1]);
   const today = toISODate(new Date());
+  // Re-check the 5:00am lock every minute while the screen is open.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60 * 1000);
+    return () => clearInterval(t);
+  }, []);
   // Before migration 005 runs there are no squads: everyone shares one list, like before.
   const hasSquads = squads.length > 0;
 
@@ -206,6 +212,8 @@ export default function WeekPage() {
       {days.map((d) => {
         const iso = toISODate(d);
         const past = iso < today;
+        // From 5:00am Denver on the day (and on past days) In/Out is closed; the database refuses changes too.
+        const locked = dayLocked(iso, now);
         const combined = combinedDays.includes(iso);
         const dayRows = rsvps.filter((r) => r.play_date === iso);
         const lineup: Lineup =
@@ -234,7 +242,7 @@ export default function WeekPage() {
         );
         // Say which list a tap puts you on, when there's more than one squad.
         const signLabel = hasSquads && squad && squads.length > 1 ? (combined ? " · both" : ` · ${squad.name}`) : "";
-        const canChange = isAdmin && hasSquads && squads.length > 1 && canUndoCombine(iso, new Date());
+        const canChange = isAdmin && hasSquads && squads.length > 1 && canUndoCombine(iso, now);
 
         return (
           <section
@@ -303,14 +311,17 @@ export default function WeekPage() {
                 />
               )}
 
-              {!past && elsewhere && (
+              {!past && locked && (
+                <p className="locked-note">🔒 Locked at 5:00am. Sign-ups for today can&apos;t change now.</p>
+              )}
+              {!locked && elsewhere && (
                 <p className="muted small">You&apos;re in on the {elsewhere} list this day. Tap Out there to switch.</p>
               )}
-              {!past && !elsewhere && check.ok && check.guest && mine !== "in" && (
+              {!locked && !elsewhere && check.ok && check.guest && mine !== "in" && (
                 <p className="muted small">You&apos;d join as a guest. Squad members who sign up later go ahead of guests.</p>
               )}
-              {!past && !check.ok && !elsewhere && <p className="muted small">{check.reason}</p>}
-              {!past && !(viewOnly && !combined && mine !== "in") && (
+              {!locked && !check.ok && !elsewhere && <p className="muted small">{check.reason}</p>}
+              {!locked && !(viewOnly && !combined && mine !== "in") && (
                 <div className="inout">
                   <button
                     className={`in ${mine === "in" && !elsewhere ? "on" : ""}`}
@@ -337,7 +348,7 @@ export default function WeekPage() {
                   <b>Out:</b> {outs.map((r) => firstName(r.user_id)).join(", ")}
                 </div>
               )}
-              {!past && noAnswer.length > 0 && (
+              {!locked && noAnswer.length > 0 && (
                 <div className="who-line">
                   <b>No answer yet:</b> {noAnswer.map((p) => p.full_name.split(" ")[0] || "Member").join(", ")}
                 </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { Avatar } from "@/components/Avatar";
@@ -49,6 +49,7 @@ function Members() {
         <InviteButton />
       </header>
       {isAdmin && <PendingRequests />}
+      {isAdmin && <InviteCodeCard />}
       <input className="search" placeholder="Search by name or number" value={q} onChange={(e) => setQ(e.target.value)} />
 
       <ul className="member-list card">
@@ -88,7 +89,14 @@ function Members() {
             ) : (
               <p className="muted">No phone number added yet.</p>
             )}
-            {isAdmin && squads.length > 0 && <AdminControls userId={selected.id} isMe={selected.id === auth?.user.id} />}
+            {isAdmin && (
+              <AdminControls
+                userId={selected.id}
+                name={selected.full_name || "this member"}
+                isMe={selected.id === auth?.user.id}
+                onRemoved={() => router.push("/members")}
+              />
+            )}
             <button className="btn ghost" onClick={() => router.push("/members")}>
               Close
             </button>
@@ -220,8 +228,20 @@ function PendingRequests() {
 }
 
 /** Admins: change someone's squads and make them an admin. */
-function AdminControls({ userId, isMe }: { userId: string; isMe: boolean }) {
+function AdminControls({
+  userId,
+  name,
+  isMe,
+  onRemoved,
+}: {
+  userId: string;
+  name: string;
+  isMe: boolean;
+  onRemoved: () => void;
+}) {
   const { group, squads, squadMembers, roles, refreshSquads, refreshMembers } = useAuth();
+  const ownerIds = useOwnerIds();
+  const isOwnerUser = ownerIds.includes(userId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isAdminUser = roles[userId] === "admin";
@@ -232,10 +252,11 @@ function AdminControls({ userId, isMe }: { userId: string; isMe: boolean }) {
     if (error) setError(error.message);
     await Promise.all([refreshSquads(), refreshMembers()]);
     setBusy(false);
+    return !error;
   }
   return (
     <div className="admin-controls">
-      <div className="muted small">Squads</div>
+      {squads.length > 0 && <div className="muted small">Squads</div>}
       <div className="member-admin">
         {squads.map((s) => {
           const on = squadMembers.some((m) => m.user_id === userId && m.squad_id === s.id && m.status === "approved");
@@ -245,7 +266,10 @@ function AdminControls({ userId, isMe }: { userId: string; isMe: boolean }) {
               className={`chip ${on ? "on" : ""}`}
               aria-pressed={on}
               disabled={busy}
-              onClick={() => run(() => supabase.rpc("set_squad", { target: userId, s: s.id, member: !on }))}
+              onClick={() => {
+                if (on && !confirm(`Take ${name} out of ${s.name}? Their upcoming sign-ups on that list come off.`)) return;
+                run(() => supabase.rpc("set_squad", { target: userId, s: s.id, member: !on }));
+              }}
             >
               {on ? "✓ " : ""}
               {s.name}
@@ -253,7 +277,7 @@ function AdminControls({ userId, isMe }: { userId: string; isMe: boolean }) {
           );
         })}
       </div>
-      {!isMe && group && (
+      {!isMe && group && !(isOwnerUser && isAdminUser) && (
         <button
           className="btn ghost"
           disabled={busy}
@@ -267,7 +291,75 @@ function AdminControls({ userId, isMe }: { userId: string; isMe: boolean }) {
           {isAdminUser ? "Remove admin" : "Make admin"}
         </button>
       )}
+      {isOwnerUser && <p className="muted small">App owner: always an admin, and can&apos;t be removed.</p>}
+      {!isMe && !isOwnerUser && group && (
+        <button
+          className="btn ghost danger"
+          disabled={busy}
+          onClick={async () => {
+            if (
+              !confirm(
+                `Remove ${name} from ${group.name}? Their upcoming sign-ups come off the lists and their squads are cleared. They'd need a new squad approval to come back.`,
+              )
+            )
+              return;
+            if (await run(() => supabase.rpc("remove_member", { g: group.id, target: userId }))) onRemoved();
+          }}
+        >
+          Remove from club
+        </button>
+      )}
       {error && <p className="error">{error}</p>}
     </div>
+  );
+}
+
+/** Who the app owner is (always an admin, can't be removed). Empty before the database update runs. */
+function useOwnerIds(): string[] {
+  const { group } = useAuth();
+  const [ids, setIds] = useState<string[]>([]);
+  useEffect(() => {
+    if (!group) return;
+    let alive = true;
+    supabase.rpc("club_owner_ids", { g: group.id }).then(({ data }) => {
+      if (alive && Array.isArray(data)) setIds(data.map((r) => (typeof r === "string" ? r : String(Object.values(r)[0]))));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [group]);
+  return ids;
+}
+
+/** Admins: the invite code, and a new one if the link got out. */
+function InviteCodeCard() {
+  const { group, refreshGroups } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  if (!group) return null;
+  async function reset() {
+    if (!group) return;
+    if (!confirm("Make a new invite code? The old invite link and code stop working right away.")) return;
+    setBusy(true);
+    setError(null);
+    const { error } = await supabase.rpc("reset_invite_code", { g: group.id });
+    if (error) setError(error.message);
+    else setDone(true);
+    await refreshGroups();
+    setBusy(false);
+  }
+  return (
+    <section className="card invite-card">
+      <div>
+        <div className="muted small">Invite code</div>
+        <strong className="invite-code">{group.invite_code}</strong>
+        {done && <div className="notice small">New code made. The old link no longer works.</div>}
+        {error && <p className="error">{error}</p>}
+      </div>
+      <button className="btn ghost" disabled={busy} onClick={reset}>
+        {busy ? "One sec…" : "New invite code"}
+      </button>
+    </section>
   );
 }

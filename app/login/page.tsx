@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { resetRedirectUrl } from "@/lib/auth";
 
 export default function LoginPage() {
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<"signin" | "signup" | "forgot">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -24,7 +25,13 @@ export default function LoginPage() {
       setBusy(false);
       return;
     }
-    if (mode === "signin") {
+    if (mode === "forgot") {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: resetRedirectUrl(window.location.origin),
+      });
+      if (error) setError(error.message);
+      else setNotice("If that email has an account, a reset link is on its way. Open it on this phone to pick a new password.");
+    } else if (mode === "signin") {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) setError(error.message);
     } else {
@@ -49,6 +56,9 @@ export default function LoginPage() {
       </div>
 
       <form className="card form" onSubmit={submit}>
+        {mode === "forgot" ? (
+          <p className="muted small">Type the email you sign in with and we&apos;ll send you a link to pick a new password.</p>
+        ) : (
         <div className="segmented">
           <button type="button" className={mode === "signin" ? "on" : ""} onClick={() => setMode("signin")}>
             Sign in
@@ -64,6 +74,7 @@ export default function LoginPage() {
             Create account
           </button>
         </div>
+        )}
 
         {mode === "signup" && (
           <>
@@ -89,6 +100,7 @@ export default function LoginPage() {
           Email
           <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
         </label>
+        {mode !== "forgot" && (
         <label>
           Password
           <input
@@ -100,6 +112,7 @@ export default function LoginPage() {
             autoComplete={mode === "signin" ? "current-password" : "new-password"}
           />
         </label>
+        )}
         {mode === "signup" && (
           <label>
             Confirm password
@@ -124,8 +137,34 @@ export default function LoginPage() {
         {notice && <p className="notice">{notice}</p>}
 
         <button className="btn primary" disabled={busy}>
-          {busy ? "One sec…" : mode === "signin" ? "Sign in" : "Create account"}
+          {busy ? "One sec…" : mode === "signin" ? "Sign in" : mode === "forgot" ? "Send reset link" : "Create account"}
         </button>
+        {mode === "signin" && (
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              setMode("forgot");
+              setError(null);
+              setNotice(null);
+            }}
+          >
+            Forgot password?
+          </button>
+        )}
+        {mode === "forgot" && (
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              setMode("signin");
+              setError(null);
+              setNotice(null);
+            }}
+          >
+            Back to sign in
+          </button>
+        )}
       </form>
     </main>
   );

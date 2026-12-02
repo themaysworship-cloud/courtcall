@@ -7,6 +7,7 @@ import { useAuth } from "./AuthProvider";
 import { isConfigured } from "@/lib/supabase";
 import { ChatIcon, CourtIcon, InfoIcon, MeIcon, PeopleIcon } from "./Icons";
 import { JoinScreen } from "./Groups";
+import { opensWithoutSignIn } from "@/lib/auth";
 
 const TABS = [
   { href: "/week", label: "Courts", Icon: CourtIcon },
@@ -21,14 +22,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const isLogin = pathname === "/login";
+  // The reset page works signed in or out: the email link signs you in just long enough to pick a new password.
+  const isOpenPage = opensWithoutSignIn(pathname);
 
   useEffect(() => {
     if (!ready || !isConfigured) return;
-    if (!auth && !isLogin) router.replace("/login");
+    if (!auth && !isOpenPage) router.replace("/login");
     if (auth && (isLogin || pathname === "/" || pathname.startsWith("/join"))) router.replace("/week");
     // The old RYVL tab is now part of Courts.
     if (auth && pathname.startsWith("/ryvl")) router.replace("/week");
-  }, [ready, auth, isLogin, pathname, router]);
+  }, [ready, auth, isLogin, isOpenPage, pathname, router]);
 
   if (!isConfigured) {
     return (
@@ -44,14 +47,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!ready || (!auth && !isLogin))
+  if (!ready || (!auth && !isOpenPage))
     return (
       <div className="page center splash">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/icon-192.png" alt="" width={72} height={72} />
       </div>
     );
-  if (isLogin) return <>{children}</>;
+  if (isOpenPage) return <>{children}</>;
   if (groupsLoaded && groups.length === 0) return <JoinScreen />;
 
   return (

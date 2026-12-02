@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminClient, requestUser, sendPush, type PushMessage } from "@/lib/server";
 import { planCourtAlerts } from "@/lib/alerts";
+import { dayChangeAlertKey, dropAlertKey } from "@/lib/alertKeys";
 import { COURT_SIZE, COURT_TIME_LABEL } from "@/lib/config";
 import type { DayRsvp } from "@/lib/types";
 
@@ -13,7 +14,7 @@ export const runtime = "nodejs";
  *  - "You're on a full court" to anyone who just made it onto one.
  *  - "A squad member took your spot" to a guest pushed back to waiting.
  *  - "Your court needs a player" to anyone whose court broke up.
- *  - "X dropped out" to everyone else still in on that list.
+ *  - "X dropped out" to everyone else still in on that list (once per Out).
  *  - "Both squads are playing together" to everyone in either squad when a day is combined (or split).
  */
 export async function POST(req: Request) {
@@ -111,7 +112,8 @@ export async function POST(req: Request) {
   if (dropped && !event) {
     const mine = rows.find((r) => r.user_id === actor);
     const recent = mine && Date.now() - new Date(mine.updated_at).getTime() < 2 * 60 * 1000;
-    if (mine?.status === "out" && recent) {
+    // One alert per Out: the key is the server time of this Out, so a resend or a second request can't repeat it.
+    if (mine?.status === "out" && recent && (await claim(admin, dropAlertKey(gid, date, actor, mine.updated_at)))) {
       const myList = listOf(actor);
       const skip = new Set([...toFull, ...toGuest, ...toBroke, actor]);
       toDropNotice = rows
@@ -150,8 +152,22 @@ export async function POST(req: Request) {
     const isAdmin =
       membership.role === "admin" ||
       Boolean((await admin.from("app_owners").select("user_id").eq("user_id", actor).maybeSingle()).data);
-    const fresh = event === "split" ? !combined : combined && Date.now() - Date.parse(combinedRow!.created_at) < 2 * 60 * 1000;
-    if (isAdmin && fresh) {
+    // One alert per real change: the newest logged combine or split for this day, made in the last 2 minutes,
+    // matching the day as it is now, and not already announced.
+    const { data: change } = await admin
+      .from("day_changes")
+      .select("id, kind, changed_at")
+      .eq("group_id", gid)
+      .eq("play_date", date)
+      .order("id", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const fresh =
+      Boolean(change) &&
+      change!.kind === event &&
+      (event === "combined") === combined &&
+      Date.now() - Date.parse(change!.changed_at as string) < 2 * 60 * 1000;
+    if (isAdmin && fresh && (await claim(admin, dayChangeAlertKey(change!.id as number)))) {
       const { data: sm } = await admin
         .from("squad_members")
         .select("user_id")
@@ -188,6 +204,12 @@ export async function POST(req: Request) {
     messages.map((m) => ({ ...m, tag: `court-${gid}-${date}`, url: `/week?g=${gid}` })),
   );
   return NextResponse.json({ sent });
+}
+
+/** True only the first time this alert key is claimed. If the check fails, send nothing rather than risk repeats. */
+async function claim(admin: NonNullable<ReturnType<typeof adminClient>>, key: string): Promise<boolean> {
+  const { data, error } = await admin.rpc("claim_alert", { k: key });
+  return !error && data === true;
 }
 
 function dayName(date: string) {
