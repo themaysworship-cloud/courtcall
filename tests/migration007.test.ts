@@ -305,6 +305,22 @@ describe("new members wait for an admin", () => {
     await expect(rpc(U.colten, `public.decline_member($1, $2)`, [club, U.amy])).rejects.toThrow(/isn't waiting/);
   });
 
+  it("someone waiting can't delete their own row to rejoin and alert the admins again", async () => {
+    await rpc(U.nosy, `public.join_group($1)`, [code]);
+    await q(U.nosy, `delete from public.group_members where user_id = $1`, [U.nosy]);
+    expect((await db.query(`select * from public.group_members where user_id = $1`, [U.nosy])).rows).toHaveLength(1);
+    // Approved members can still leave, and admins can still turn people down.
+    await rpc(U.colten, `public.decline_member($1, $2)`, [club, U.nosy]);
+    expect((await db.query(`select * from public.group_members where user_id = $1`, [U.nosy])).rows).toHaveLength(0);
+  });
+
+  it("an approved member can still leave the club", async () => {
+    await rpc(U.nosy, `public.join_group($1)`, [code]);
+    await rpc(U.colten, `public.approve_member($1, $2)`, [club, U.nosy]);
+    await q(U.nosy, `delete from public.group_members where user_id = $1`, [U.nosy]);
+    expect((await db.query(`select * from public.group_members where user_id = $1`, [U.nosy])).rows).toHaveLength(0);
+  });
+
   it("someone removed has to wait for approval again", async () => {
     await rpc(U.nosy, `public.join_group($1)`, [code]);
     await rpc(U.colten, `public.approve_member($1, $2)`, [club, U.nosy]);
@@ -400,6 +416,39 @@ describe("nudges", () => {
     await rpc(U.colten, `public.combine_day($1, $2::date)`, [club, d.rows[0].d]);
     await rpc(U.amy, `public.nudge($1, $2::date, $3, $4)`, [club, d.rows[0].d, U.dee, sq30]);
     expect((await db.query(`select * from public.nudges where target = $1`, [U.dee])).rows).toHaveLength(1);
+  });
+
+  it("nudges only reach the next two weeks, the dates the Week screen nudges for", async () => {
+    const far = await db.query<{ a: string; b: string; c: string; ok: string }>(
+      `select ((now() at time zone 'America/Denver')::date + 14)::text as a,
+              ((now() at time zone 'America/Denver')::date + 400)::text as b,
+              ((now() at time zone 'America/Denver')::date + 3000)::text as c,
+              ((now() at time zone 'America/Denver')::date + 13)::text as ok`,
+    );
+    const { a, b, c, ok } = far.rows[0];
+    for (const d of [a, b, c])
+      await expect(rpc(U.amy, `public.nudge($1, $2::date, $3, $4)`, [club, d, U.cal, sq30])).rejects.toThrow(/two weeks/);
+    expect((await db.query(`select * from public.nudges where play_date in ($1::date, $2::date, $3::date)`, [a, b, c])).rows).toHaveLength(0);
+    // The last day of the window still works.
+    await rpc(U.amy, `public.nudge($1, $2::date, $3, $4)`, [club, ok, U.cal, sq30]);
+  });
+
+  it("one person can send at most 20 nudges a day", async () => {
+    // Fill Cal's count to the limit directly (as the database owner), then one more is refused.
+    await as(null);
+    const already = await db.query<{ n: number }>(
+      `select count(*)::int as n from public.nudges where sent_by = $1
+         and (sent_at at time zone 'America/Denver')::date = (now() at time zone 'America/Denver')::date`,
+      [U.cal],
+    );
+    for (let i = already.rows[0].n; i < 20; i++)
+      await db.query(
+        `insert into public.nudges (group_id, play_date, target, squad_id, sent_by) values ($1, '2001-01-01'::date + $2::int, $3, $4, $3)`,
+        [club, i, U.cal, sq30],
+      );
+    await expect(rpc(U.cal, `public.nudge($1, $2::date, $3, $4)`, [club, tomorrow, U.colten, sq30])).rejects.toThrow(/20 nudges/);
+    await db.query(`delete from public.nudges where play_date < '2002-01-01'`);
+    await rpc(U.cal, `public.nudge($1, $2::date, $3, $4)`, [club, tomorrow, U.colten, sq30]);
   });
 
   it("nobody can write the nudges table directly", async () => {
@@ -539,6 +588,10 @@ describe("private 1 on 1 messages", () => {
     // A message can't point at a photo from another conversation.
     await expect(
       q(U.cal, `insert into public.dm_messages (thread_id, sender, image_path) values ($1, $2, $3)`, [t, U.cal, `other/${U.cal}/x.jpg`]),
+    ).rejects.toThrow(/doesn't belong/);
+    // A path that climbs out of the folder with ".." is refused too.
+    await expect(
+      q(U.cal, `insert into public.dm_messages (thread_id, sender, image_path) values ($1, $2, $3)`, [t, U.cal, `${t}/${U.cal}/../../other/x.jpg`]),
     ).rejects.toThrow(/doesn't belong/);
     const bucket = await db.query<{ public: boolean }>(`select public from storage.buckets where id = 'dm'`);
     expect(bucket.rows[0].public).toBe(false);

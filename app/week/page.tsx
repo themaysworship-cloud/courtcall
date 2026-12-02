@@ -14,7 +14,7 @@ import { chatHref, dayRoom } from "@/lib/rooms";
 import { cached, remember } from "@/lib/cache";
 import { getPushState, knownPushState, reportCourtChange, type PushState } from "@/lib/push";
 import { addDays, dayLabel, fromISODate, rangeLabel, startOfWeek, toISODate, weekDays } from "@/lib/dates";
-import { courtNeed, nudgeCandidates } from "@/lib/nudge";
+import { courtNeed, nudgeCandidates, nudgeDateOpen } from "@/lib/nudge";
 import { sendNudge } from "@/lib/push";
 
 /** Opened from a nudge: /week?d=2026-12-10&s=<squad>. */
@@ -285,7 +285,7 @@ export default function WeekPage() {
         // Nudges: approved members of this list (both squads on a combined day) who haven't answered.
         const listSquadId = hasSquads ? (squad?.id ?? null) : null;
         const candidates =
-          listSquadId && !past && !locked && !(viewOnly && !combined)
+          listSquadId && !past && !locked && nudgeDateOpen(iso, now) && !(viewOnly && !combined)
             ? nudgeCandidates({ rows: dayRows, squadMembers, squadId: listSquadId, combined, myId }).filter((id) => members[id])
             : [];
         const need = courtNeed(ins);

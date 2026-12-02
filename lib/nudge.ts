@@ -1,3 +1,4 @@
+import { clubWallClock } from "./lineup";
 import { COURT_SIZE } from "./config";
 import type { DayRsvp, SquadMember } from "./types";
 
@@ -43,4 +44,15 @@ export function nudgeCandidates(a: {
       .map((m) => m.user_id),
   );
   return [...ids].filter((id) => id !== a.myId && !answered.has(id)).sort();
+}
+
+/** Nudges reach today through this many days ahead (Denver). public.nudge() enforces the same limit. */
+export const NUDGE_DAYS_AHEAD = 13;
+
+/** True when a nudge can go out for this date: no further out than NUDGE_DAYS_AHEAD days from today in Denver. */
+export function nudgeDateOpen(playDate: string, now: Date): boolean {
+  const today = clubWallClock(now).slice(0, 10);
+  const last = new Date(`${today}T12:00:00Z`);
+  last.setUTCDate(last.getUTCDate() + NUDGE_DAYS_AHEAD);
+  return playDate <= last.toISOString().slice(0, 10);
 }

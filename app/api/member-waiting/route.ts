@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { adminClient, requestUser, sendPush } from "@/lib/server";
 import { clubAdminIds } from "@/lib/serverClub";
+import { waitingAlertKey } from "@/lib/alertKeys";
 
 export const runtime = "nodejs";
 
-/** Called right after someone uses an invite code: tell the club's admins someone is waiting (once per join). */
+/** Called right after someone uses an invite code: tell the club's admins someone is waiting (once per person, per club, per Denver day). */
 export async function POST(req: Request) {
   const admin = adminClient();
   if (!admin) return NextResponse.json({ skipped: "notifications not configured" });
@@ -15,12 +16,12 @@ export async function POST(req: Request) {
 
   const { data: row } = await admin
     .from("group_members")
-    .select("status, joined_at")
+    .select("status")
     .eq("group_id", groupId)
     .eq("user_id", actor)
     .maybeSingle();
   if (!row || row.status !== "pending") return NextResponse.json({ sent: 0 });
-  const { data: first } = await admin.rpc("claim_alert", { k: `waiting:${groupId}:${actor}:${row.joined_at}` });
+  const { data: first } = await admin.rpc("claim_alert", { k: waitingAlertKey(groupId, actor, new Date()) });
   if (first !== true) return NextResponse.json({ sent: 0 });
 
   const [{ data: who }, { data: club }, ids] = await Promise.all([

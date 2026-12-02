@@ -1,5 +1,6 @@
 "use client";
 
+import { profileUpdate } from "@/lib/profileSave";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
@@ -32,7 +33,7 @@ export default function ProfilePage() {
     setBusy(true);
     const { error } = await supabase
       .from("profiles")
-      .update({ full_name: fullName.trim(), phone: phone.trim(), skill_level: skill || null, bio: bio.trim() || null })
+      .update(profileUpdate({ fullName, phone, skill, bio, phoneLoaded: me?.phone !== undefined }))
       .eq("id", auth!.user.id);
     setStatus(error ? error.message : "Saved");
     await refreshMembers();

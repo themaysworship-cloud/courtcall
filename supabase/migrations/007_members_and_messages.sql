@@ -149,6 +149,12 @@ grant execute on function public.is_approved_anywhere() to authenticated;
 grant execute on function public.approve_member(uuid, uuid) to authenticated;
 grant execute on function public.decline_member(uuid, uuid) to authenticated;
 
+-- Approved members can leave and admins can remove people, but someone waiting can't delete their own
+-- row (that would let them rejoin and alert the admins again). An admin's Decline takes them out instead.
+drop policy if exists "group members leave" on public.group_members;
+create policy "group members leave" on public.group_members for delete to authenticated
+  using ((auth.uid() = user_id and status = 'approved') or public.is_admin(group_id));
+
 -- Who can read what, now that some people are waiting.
 drop policy if exists "group members read" on public.group_members;
 create policy "group members read" on public.group_members for select to authenticated
@@ -243,6 +249,7 @@ create table if not exists public.nudges (
   sent_at timestamptz not null default now(),
   primary key (group_id, play_date, target)
 );
+create index if not exists nudges_sender_idx on public.nudges (sent_by, sent_at);
 alter table public.nudges enable row level security;
 drop policy if exists "nudges read" on public.nudges;
 create policy "nudges read" on public.nudges for select to authenticated using (public.is_member(group_id));
@@ -261,6 +268,18 @@ begin
   if auth.uid() is null or not public.is_member(g) then raise exception 'Only club members can nudge'; end if;
   if target = auth.uid() then raise exception 'You can''t nudge yourself'; end if;
   if public.day_locked(d) then raise exception 'That day closed at 5:00am'; end if;
+  -- Only the next two weeks (today through 13 days ahead, Denver), the days the Week screen offers Nudge.
+  if d > (now() at time zone 'America/Denver')::date + 13 then
+    raise exception 'Nudges only go out for the next two weeks';
+  end if;
+  -- And at most 20 a day from any one person, so nobody can buzz the club over and over.
+  if (
+    select count(*) from public.nudges
+    where sent_by = auth.uid()
+      and (sent_at at time zone 'America/Denver')::date = (now() at time zone 'America/Denver')::date
+  ) >= 20 then
+    raise exception 'You''ve sent 20 nudges today. Try again tomorrow';
+  end if;
   select coalesce(nullif(split_part(full_name, ' ', 1), ''), 'That member') into who from public.profiles where id = target;
   if not exists (select 1 from public.group_members where group_id = g and user_id = target and status = 'approved') then
     raise exception 'That person isn''t in the club';
@@ -414,7 +433,10 @@ returns trigger language plpgsql security definer set search_path = public as $$
 begin
   new.created_at := now();
   new.body := coalesce(new.body, '');
-  if new.image_path is not null and new.image_path not like (new.thread_id::text || '/' || new.sender::text || '/%') then
+  if new.image_path is not null and (
+    new.image_path not like (new.thread_id::text || '/' || new.sender::text || '/%')
+    or position('..' in new.image_path) > 0
+  ) then
     raise exception 'That photo doesn''t belong to this conversation';
   end if;
   update public.dm_threads set last_at = new.created_at where id = new.thread_id;

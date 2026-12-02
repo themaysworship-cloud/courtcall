@@ -151,11 +151,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const gid = group?.id;
   const refreshMembers = useCallback(async () => {
     if (!userId) return;
-    const [{ data: mine }, { data: myPhone }] = await Promise.all([
+    const [{ data: mine }, { data: myPhone, error: phoneError }] = await Promise.all([
       supabase.from("profiles").select(PROFILE_COLS).eq("id", userId).single(),
       supabase.rpc("my_phone"),
     ]);
-    if (mine) setMe(remember("me", { ...(mine as Profile), phone: (myPhone as string | null) ?? "" }));
+    // If my_phone() fails, keep the number this phone already had (or leave it unknown) instead of a blank one,
+    // so the Profile screen never saves a blank over the real number.
+    if (mine)
+      setMe((prev) =>
+        remember("me", {
+          ...(mine as Profile),
+          phone: phoneError ? (prev?.id === userId ? prev.phone : undefined) : ((myPhone as string | null) ?? ""),
+        }),
+      );
     if (!gid) return;
     type MRow = { user_id: string; role: Role; status?: string };
     let rowsRes: { data: MRow[] | null; error: unknown } = await supabase
