@@ -52,13 +52,14 @@ How it works:
 - New members join with the invite link (`/join/ABC123`), pick a squad, and an admin approves it in Members. Admins can also change anyone's squads and tap **Make admin**.
 - Chat has a club-wide room for everyone, plus a chat for each squad.
 
-## Admin pins (migration 006)
+## Admin pins and the About page (migration 006)
 
-Run `supabase/migrations/006_message_pins.sql` in the Supabase SQL Editor after 005. It's safe to run more than once.
+Run `supabase/migrations/006_pins_and_about.sql` in the Supabase SQL Editor after 005. It's safe to run more than once.
 
 - In any chat (club, squad, day, or a combined day), an admin long-presses a message and taps **Pin to top**. It shows in a bar at the top of that chat for everyone who can see the chat, and stays until an admin taps **Unpin**.
 - With several pins, the bar shows the newest and **All N** opens the full list. Tapping a pin scrolls to the message.
 - The database checks for an admin, so members can see pins but can't pin or unpin. Pinning sends no alert.
+- A new **About** tab shows what the club is, its rules and how the app works. Every member can read it. Admins tap **Edit**, change the text and tap **Save for everyone**; the database refuses edits from anyone else. The migration adds a first draft only when there's no About yet, so rerunning it keeps edits. In the text, `## ` starts a heading, `- ` starts a list item, and https:// links can be tapped.
 
 ## Tests
 

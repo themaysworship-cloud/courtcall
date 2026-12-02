@@ -72,3 +72,11 @@ export type Group = {
   has_ryvl: boolean;
   created_by: string | null;
 };
+
+/** The club's About page text. Members read it; admins edit it. */
+export type AboutRow = {
+  group_id: string;
+  body: string;
+  updated_by: string | null;
+  updated_at: string;
+};

@@ -5,13 +5,14 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAuth } from "./AuthProvider";
 import { isConfigured } from "@/lib/supabase";
-import { ChatIcon, CourtIcon, MeIcon, PeopleIcon } from "./Icons";
+import { ChatIcon, CourtIcon, InfoIcon, MeIcon, PeopleIcon } from "./Icons";
 import { JoinScreen } from "./Groups";
 
 const TABS = [
   { href: "/week", label: "Courts", Icon: CourtIcon },
   { href: "/chat", label: "Chat", Icon: ChatIcon },
   { href: "/members", label: "Members", Icon: PeopleIcon },
+  { href: "/about", label: "About", Icon: InfoIcon },
   { href: "/profile", label: "Me", Icon: MeIcon },
 ];
 

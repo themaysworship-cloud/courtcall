@@ -11,7 +11,7 @@ const SCHEMA = read("supabase/schema.sql");
 const EARLIER = ["002_daily_opt_in.sql", "003_notifications.sql", "004_chat_extras.sql", "005_groups_ryvl.sql"].map((f) =>
   read(`supabase/migrations/${f}`),
 );
-const M006 = read("supabase/migrations/006_message_pins.sql");
+const M006 = read("supabase/migrations/006_pins_and_about.sql");
 
 const SUPABASE_STUBS = `
   create role authenticated;
