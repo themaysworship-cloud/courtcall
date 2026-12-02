@@ -370,3 +370,36 @@ button, .btn, .tab, .chip, .link-btn, .roster-item, .member-row { -webkit-user-s
 /* Members: admin invite code */
 .invite-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .invite-code { font-size: 1.15rem; letter-spacing: .12em; }
+
+/* Install screen: one step at a time */
+.install-head.compact { display: flex; gap: 12px; align-items: center; text-align: left; }
+.install-head.compact img { border-radius: 13px; flex-shrink: 0; }
+.install-head.compact h1 { font-size: 1.2rem; margin: 0 0 3px; }
+.install-head.compact p { font-size: .88rem; }
+.install-jump { display: flex; flex-direction: column; gap: 6px; text-align: center; }
+.install-jump .install-now { display: block; text-align: center; text-decoration: none; }
+.install-step { display: flex; flex-direction: column; gap: 12px; }
+.install-step .install-for { margin-bottom: 0; }
+.step-progress { display: flex; gap: 6px; }
+.step-progress span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+.step-progress span.done { background: #9fcdb1; }
+.step-progress span.on { background: var(--green); }
+.step-head { display: flex; align-items: baseline; gap: 8px; }
+.step-num { width: 44px; height: 44px; border-radius: 50%; background: var(--green); color: #fff; font-weight: 800; font-size: 1.4rem; display: grid; place-items: center; }
+.step-text { font-size: 1.15rem; line-height: 1.4; margin: 0; }
+.step-text.small-lead { font-size: 1rem; }
+.step-tip { margin: 0; font-size: .92rem; color: var(--muted); background: #f4f7f3; border-radius: 10px; padding: 9px 12px; line-height: 1.4; }
+.pic-phone { align-self: center; width: clamp(140px, calc((100dvh - 400px) * 0.667), min(52vw, 210px)); padding: 7px; border-radius: 28px; background: #1b1f1d; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.pic-phone svg { display: block; width: 100%; height: auto; border-radius: 21px; }
+.pic-ring ellipse { animation: pic-pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes pic-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .pic-ring ellipse { animation: none; } }
+.step-nav { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; }
+.step-nav .btn { padding: 15px; font-size: 1.05rem; }
+.step-nav .btn:disabled { opacity: .35; }
+.install-step .copy { margin-top: 0; }
+.check-list { display: flex; flex-direction: column; gap: 8px; }
+.check-opt { text-align: left; border: 1.5px solid var(--line); background: #fff; border-radius: 12px; padding: 15px 14px; font-size: 1.02rem; font-weight: 600; color: var(--text); cursor: pointer; }
+.check-opt:active { border-color: var(--green); background: #eaf5ee; }
+.fix-title { font-size: 1.2rem; margin: 0; }
+.fix-cta { display: block; text-align: center; text-decoration: none; }
