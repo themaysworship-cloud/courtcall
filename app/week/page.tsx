@@ -19,6 +19,7 @@ let savedScroll: number | null = null;
 
 export default function WeekPage() {
   const { auth, members, group, squads, squadMembers, mySquadIds, squadViews, squad, isAdmin } = useAuth();
+  const viewOnly = squadViews.find((v) => v.squad.id === squad?.id)?.access === "view";
   const myId = auth!.user.id;
   const gid = group?.id ?? "";
   const [sunday, setSunday] = useState(() => startOfWeek(new Date()));
@@ -231,6 +232,8 @@ export default function WeekPage() {
         const noAnswer = Object.values(members).filter(
           (p) => !answered.has(p.id) && (!hasSquads || listMembers.has(p.id)),
         );
+        // Say which list a tap puts you on, when there's more than one squad.
+        const signLabel = hasSquads && squad && squads.length > 1 ? (combined ? " · both" : ` · ${squad.name}`) : "";
         const canChange = isAdmin && hasSquads && squads.length > 1 && canUndoCombine(iso, new Date());
 
         return (
@@ -252,6 +255,11 @@ export default function WeekPage() {
                     {iso === today && <span className="pill">Today</span>}
                   </h2>
                   <div className="muted small">{COURT_TIME_LABEL}</div>
+                  {hasSquads && squad && (
+                    <span className={`squad-chip ${combined ? "both" : `s-${squad.slug}`}`}>
+                      {combined ? "Both squads" : `${squad.name} list`}
+                    </span>
+                  )}
                 </div>
                 <div className={`optin-count ${ins === 0 ? "zero" : ""}`}>
                   <strong>{lineup.courts.length}</strong>
@@ -302,14 +310,18 @@ export default function WeekPage() {
                 <p className="muted small">You&apos;d join as a guest. Squad members who sign up later go ahead of guests.</p>
               )}
               {!past && !check.ok && !elsewhere && <p className="muted small">{check.reason}</p>}
-              {!past && (
+              {!past && !(viewOnly && !combined && mine !== "in") && (
                 <div className="inout">
                   <button
                     className={`in ${mine === "in" && !elsewhere ? "on" : ""}`}
                     disabled={!check.ok || Boolean(elsewhere)}
                     onClick={() => check.ok && setStatus(iso, "in", check.guest)}
                   >
-                    {mine === "in" && !elsewhere ? "✓ I'm in" : check.ok && check.guest ? "In as guest" : "In"}
+                    {mine === "in" && !elsewhere
+                      ? `✓ I'm in${signLabel}`
+                      : check.ok && check.guest
+                        ? "In as guest"
+                        : `In${signLabel}`}
                   </button>
                   <button
                     className={`out ${mine === "out" ? "on" : ""}`}
@@ -332,9 +344,11 @@ export default function WeekPage() {
               )}
 
               <div className="day-foot">
-                <Link className="link-btn" href={chatHref(dayRoom(iso, squad?.id ?? null, combined || !hasSquads))}>
-                  💬 Chat about this day
-                </Link>
+                {!(viewOnly && !combined) && (
+                  <Link className="link-btn" href={chatHref(dayRoom(iso, squad?.id ?? null, combined || !hasSquads))}>
+                    💬 Chat about this day
+                  </Link>
+                )}
                 {canChange && (
                   <button
                     className="link-btn admin-btn"
@@ -399,7 +413,6 @@ function PlayerList({
   const playing = lineup.courts.flat();
   const onCourt = playing.length;
   const waiting = lineup.waiting;
-  const need = COURT_SIZE - waiting.length;
   return (
     <div className="players">
       {playing.length > 0 && (
@@ -415,7 +428,7 @@ function PlayerList({
           <div className="group-label wait">
             {past
               ? "Signed up, court didn't fill"
-              : `Waiting · ${need} more to fill court ${lineup.courts.length + 1}`}
+              : `Waiting · ${waiting.length}`}
           </div>
           <div className="roster">{waiting.map((id, i) => render(id, onCourt + i + 1))}</div>
         </div>

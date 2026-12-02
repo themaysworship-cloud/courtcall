@@ -23,21 +23,29 @@ export function canSignUp(a: { squad: Squad; mySquadIds: string[]; squads: Squad
   return { ok: false, reason: `That day is for ${squad.name} players` };
 }
 
-export type SquadView = { squad: Squad; asGuest: boolean };
+/** member: my squad. guest: I can join its 3.0 – 3.5 days as a guest. view: I can look but not sign up. */
+export type SquadAccess = "member" | "guest" | "view";
+export type SquadView = { squad: Squad; access: SquadAccess };
 
-/** Squads I can look at on the week screen: my own, plus the guest squad for members of the other one. */
+/** Every club member sees both squads on the week screen; someone in no squad sees none (they pick one first). */
 export function viewableSquads(squads: Squad[], mySquadIds: string[]): SquadView[] {
+  if (mySquadIds.length === 0) return [];
   const from = squads.find((s) => s.slug === GUEST_RULE.from);
   const canGuest = Boolean(from && mySquadIds.includes(from.id));
   return [...squads]
     .sort((a, b) => a.sort - b.sort)
-    .filter((s) => mySquadIds.includes(s.id) || (canGuest && s.slug === GUEST_RULE.host))
-    .map((s) => ({ squad: s, asGuest: !mySquadIds.includes(s.id) }));
+    .map((s) => ({
+      squad: s,
+      access: mySquadIds.includes(s.id) ? "member" : canGuest && s.slug === GUEST_RULE.host ? "guest" : "view",
+    }));
 }
 
 /** The squad to show: the last one I looked at if I can still see it, else my first own squad. */
 export function pickSquad(views: SquadView[], lastId: string | null): Squad | null {
   return (
-    views.find((v) => v.squad.id === lastId)?.squad ?? views.find((v) => !v.asGuest)?.squad ?? views[0]?.squad ?? null
+    views.find((v) => v.squad.id === lastId)?.squad ??
+    views.find((v) => v.access === "member")?.squad ??
+    views[0]?.squad ??
+    null
   );
 }

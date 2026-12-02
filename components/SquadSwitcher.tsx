@@ -28,7 +28,8 @@ export function SquadSwitcher() {
           onClick={() => switchSquad(v.squad.id)}
         >
           {v.squad.name}
-          {v.asGuest && <small> · guest</small>}
+          {v.access === "member" && <small className="tab-tag"> · mine</small>}
+          {v.access === "guest" && <small className="tab-tag"> · guest</small>}
         </button>
       ))}
     </div>

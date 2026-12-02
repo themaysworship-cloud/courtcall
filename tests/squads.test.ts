@@ -38,25 +38,31 @@ describe("canSignUp", () => {
   });
 });
 
-describe("viewableSquads: the squad toggle", () => {
-  const view = (ids: string[]) => viewableSquads(SQUADS, ids).map((v) => [v.squad.slug, v.asGuest]);
-  it("3.0 – 3.5 only sees their squad", () => expect(view([S3035.id])).toEqual([["30-35", false]]));
-  it("3.5 – 4.0 only also sees 3.0 – 3.5, as a guest", () =>
+describe("viewableSquads: the squad toggle shows both squads to everyone", () => {
+  const view = (ids: string[]) => viewableSquads(SQUADS, ids).map((v) => [v.squad.slug, v.access]);
+  it("3.0 – 3.5 only sees both, and 3.5 – 4.0 is view only", () =>
+    expect(view([S3035.id])).toEqual([
+      ["30-35", "member"],
+      ["35-40", "view"],
+    ]));
+  it("3.5 – 4.0 only sees both, and 3.0 – 3.5 as a guest", () =>
     expect(view([S3540.id])).toEqual([
-      ["30-35", true],
-      ["35-40", false],
+      ["30-35", "guest"],
+      ["35-40", "member"],
     ]));
-  it("both squads sees both, neither as a guest", () =>
+  it("both squads sees both as a member", () =>
     expect(view([S3035.id, S3540.id])).toEqual([
-      ["30-35", false],
-      ["35-40", false],
+      ["30-35", "member"],
+      ["35-40", "member"],
     ]));
-  it("no squad sees nothing", () => expect(view([])).toEqual([]));
+  it("no squad sees nothing (they pick a squad first)", () => expect(view([])).toEqual([]));
 });
 
 describe("pickSquad: which squad the week screen opens on", () => {
   const views = viewableSquads(SQUADS, [S3540.id]);
   it("the one I last looked at, if I can still see it", () => expect(pickSquad(views, S3035.id)?.slug).toBe("30-35"));
   it("otherwise my own squad, not the one I'd be a guest on", () => expect(pickSquad(views, "gone")?.slug).toBe("35-40"));
+  it("a 3.0 – 3.5 member opens on their own squad, not the view-only one", () =>
+    expect(pickSquad(viewableSquads(SQUADS, [S3035.id]), null)?.slug).toBe("30-35"));
   it("nothing when I can see no squads", () => expect(pickSquad([], null)).toBeNull());
 });
