@@ -514,6 +514,9 @@ button, .btn, .tab, .chip, .link-btn, .roster-item, .member-row { -webkit-user-s
    shrinks (iOS may also pan the page up), so chat screens and sheets follow --vvh / --vv-top,
    which ViewportWatcher keeps up to date. Without JS they fall back to the full screen. */
 .chat { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); width: 100%; height: calc(var(--vvh, 100dvh) - var(--tabbar-h) - var(--safe-bottom)); }
+/* A fixed .chat is its own layer, so its sheets, menus and photo viewer can only cover the
+   tab bar (z-index 10) if .chat itself sits above it. It never overlaps the tab bar otherwise. */
+.chat { z-index: 15; }
 .chat.dm { height: var(--vvh, 100dvh); }
 html.kb-open .chat { height: var(--vvh, 100dvh); }
 html.kb-open .tabbar { display: none; }
