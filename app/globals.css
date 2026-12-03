@@ -509,3 +509,24 @@ button, .btn, .tab, .chip, .link-btn, .roster-item, .member-row { -webkit-user-s
 .chat-img.placeholder { width: 220px; height: 160px; background: #eef3ec; border-radius: 14px; }
 .cant-reply { justify-content: center; align-items: center; gap: 10px; padding: 14px 16px calc(14px + var(--safe-bottom)); }
 .tabbar[hidden] { display: none; }
+
+/* Keyboard and top edge. Phones open the keyboard over the page and only the visible area
+   shrinks (iOS may also pan the page up), so chat screens and sheets follow --vvh / --vv-top,
+   which ViewportWatcher keeps up to date. Without JS they fall back to the full screen. */
+.chat { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); width: 100%; height: calc(var(--vvh, 100dvh) - var(--tabbar-h) - var(--safe-bottom)); }
+.chat.dm { height: var(--vvh, 100dvh); }
+html.kb-open .chat { height: var(--vvh, 100dvh); }
+html.kb-open .tabbar { display: none; }
+html.kb-open .dm .composer { padding-bottom: 8px; }
+.sheet-backdrop { top: var(--vv-top, 0px); bottom: auto; height: var(--vvh, 100dvh); }
+.sheet { max-height: calc(var(--vvh, 100dvh) - max(env(safe-area-inset-top, 0px), 12px) - 12px); overscroll-behavior: contain; }
+html.kb-open .sheet { padding-bottom: 14px; }
+/* New message: a tall sheet with the search box at the top and names scrolling underneath,
+   so the box never ends up behind the keyboard and the sheet doesn't jump as you type. */
+.picker { height: calc(var(--vvh, 100dvh) - max(env(safe-area-inset-top, 0px), 12px) - 12px); overflow: hidden; gap: 10px; padding-top: 16px; }
+.picker .search { flex-shrink: 0; margin-bottom: 0; }
+.picker-list { flex: 1; min-height: 0; overscroll-behavior: contain; }
+.picker-list li:last-child button { border-bottom: 0; }
+.messages, .inbox-list { overscroll-behavior: contain; }
+/* While typing, the section switch steps aside so small phones still show the conversation. */
+html.kb-open .chat-switch { display: none; }

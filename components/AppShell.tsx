@@ -9,6 +9,7 @@ import { ChatIcon, CourtIcon, InfoIcon, MeIcon, PeopleIcon } from "./Icons";
 import { JoinScreen } from "./Groups";
 import { WaitingScreen } from "./Waiting";
 import { opensWithoutSignIn } from "@/lib/auth";
+import { ViewportWatcher } from "@/lib/viewport";
 
 const TABS = [
   { href: "/week", label: "Courts", Icon: CourtIcon },
@@ -62,6 +63,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={fullScreen ? "shell full-screen" : "shell"}>
+      <ViewportWatcher />
       <div className="content">{children}</div>
       <nav className="tabbar" hidden={fullScreen}>
         {TABS.map((t) => {

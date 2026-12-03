@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useStickToBottom } from "@/lib/viewport";
 import { cached, remember } from "@/lib/cache";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
@@ -64,7 +65,7 @@ function Chat() {
   const [flash, setFlash] = useState<number | null>(null);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -182,9 +183,7 @@ function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, squadId, myId, gid, squads.length]);
 
-  useLayoutEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length]);
+  useStickToBottom(listRef, messages.length);
 
   async function send(e?: React.FormEvent, photo?: File) {
     e?.preventDefault();
@@ -414,7 +413,7 @@ function Chat() {
         </div>
       )}
 
-      <div className="messages">
+      <div className="messages" ref={listRef}>
         {messages.length === 0 && <p className="muted center-text">No messages yet. Say hi 👋</p>}
         {messages.map((m, i) => {
           const prev = messages[i - 1];
@@ -485,7 +484,6 @@ function Chat() {
             </div>
           );
         })}
-        <div ref={endRef} />
       </div>
 
       <form className="composer" onSubmit={send}>

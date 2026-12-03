@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/components/AuthProvider";
 import { Avatar } from "@/components/Avatar";
@@ -11,6 +11,7 @@ import { reportDm } from "@/lib/push";
 import { shrinkImage } from "@/lib/image";
 import { dayLabel, messageTime, toISODate } from "@/lib/dates";
 import { cached, remember } from "@/lib/cache";
+import { useStickToBottom } from "@/lib/viewport";
 
 const GROUP_GAP_MS = 5 * 60 * 1000;
 
@@ -40,7 +41,7 @@ function Conversation() {
   const [menu, setMenu] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
-  const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -129,9 +130,7 @@ function Conversation() {
       });
   }, [msgs, photoUrls]);
 
-  useLayoutEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [msgs.length]);
+  useStickToBottom(listRef, msgs.length);
 
   async function send(e?: React.FormEvent, photo?: File) {
     e?.preventDefault();
@@ -222,7 +221,7 @@ function Conversation() {
         </button>
       </header>
 
-      <div className="messages">
+      <div className="messages" ref={listRef}>
         {msgs.length === 0 && (
           <div className="dm-start">
             <Avatar profile={other} size={72} />
@@ -262,7 +261,6 @@ function Conversation() {
             </div>
           );
         })}
-        <div ref={endRef} />
       </div>
 
       {canReply ? (
